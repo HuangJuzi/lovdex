@@ -1,4 +1,5 @@
 import { IS_PLATFORM, API_BASE_URL } from "../constants/config";
+import { buildFilesUrl } from './apiUrls';
 
 // Only accept a refreshed token that has this app's issued JWT shape
 // (three base64url segments). An attacker-injected/malformed header value
@@ -10,6 +11,20 @@ import { IS_PLATFORM, API_BASE_URL } from "../constants/config";
 export const isValidRefreshedToken = (token) =>
   typeof token === 'string' &&
   /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token);
+
+// Decide whether a 401 should expire the local session. Only tear down when the
+// token still stored is the exact token the failing request was sent with. A
+// request that was already in flight with an *old* token can land after the user
+// has re-logged in and stored a *fresh* one; wiping that fresh token would bounce
+// them straight back to the login page — the "stuck in repeated login" loop. A
+// 401 for a request that carried no token has nothing to expire either.
+/**
+ * @param {string | null | undefined} sentToken token the failing request carried
+ * @param {string | null | undefined} currentStoredToken token in storage right now
+ * @returns {boolean}
+ */
+export const shouldExpireSessionOn401 = (sentToken, currentStoredToken) =>
+  Boolean(sentToken) && sentToken === currentStoredToken;
 
 // Token helpers used by XHR-based flows (e.g. file uploads that need
 // upload.onprogress and therefore can't go through authenticatedFetch).
@@ -57,10 +72,15 @@ export const authenticatedFetch = (url, options = {}) => {
     if (isValidRefreshedToken(refreshedToken)) {
       localStorage.setItem('auth-token', refreshedToken);
     }
-    if (response.status === 401) {
+    if (
+      response.status === 401 &&
+      shouldExpireSessionOn401(token, localStorage.getItem('auth-token'))
+    ) {
       // Token expired or invalid mid-session: drop it and bounce to the login
       // page (AuthGate listens for this event). Login itself uses raw fetch and
-      // never reaches this interceptor.
+      // never reaches this interceptor. The guard skips stale 401s whose token
+      // was already replaced by a re-login, which would otherwise loop the user
+      // back to the login page.
       localStorage.removeItem('auth-token');
       window.dispatchEvent(new Event('auth:unauthorized'));
     }
@@ -217,8 +237,10 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ filePath, content }),
     }),
-  getFiles: (projectId, options = {}) =>
-    authenticatedFetch(`/api/projects/${projectId}/files`, options),
+  getFiles: (projectId, options = {}) => {
+    const { includeIgnored = false, ...fetchOptions } = options;
+    return authenticatedFetch(buildFilesUrl(projectId, includeIgnored), fetchOptions);
+  },
 
   // Provider install availability used to filter the provider picker.
   // Local (this machine): backend-side probe with a 60s TTL cache. A non-OK
