@@ -7,6 +7,7 @@ import {
   writeLastOpenedSessionId,
   clearLastOpenedSessionId,
   findProjectSessionById,
+  shouldRestoreLastSession,
 } from './lastOpenedSession';
 import type { Project } from '../types/app';
 
@@ -45,4 +46,38 @@ test('findProjectSessionById returns null when missing', () => {
   const project = { projectId: 'p1', sessions: [{ id: 's1' }] } as unknown as Project;
   assert.equal(findProjectSessionById([project], 'nope'), null);
   assert.equal(findProjectSessionById([], 's1'), null);
+});
+
+const restoreBase = {
+  hasUrlSessionId: false,
+  projectCount: 2,
+  alreadyRestored: false,
+  hasInitialProjectPath: false,
+  userHasSelected: false,
+};
+
+test('shouldRestoreLastSession is true on a clean mount with projects loaded', () => {
+  assert.equal(shouldRestoreLastSession(restoreBase), true);
+});
+
+test('shouldRestoreLastSession waits until projects have loaded', () => {
+  assert.equal(shouldRestoreLastSession({ ...restoreBase, projectCount: 0 }), false);
+});
+
+test('shouldRestoreLastSession skips when the URL already targets a session', () => {
+  assert.equal(shouldRestoreLastSession({ ...restoreBase, hasUrlSessionId: true }), false);
+});
+
+test('shouldRestoreLastSession skips when a deep-link project path is present', () => {
+  assert.equal(shouldRestoreLastSession({ ...restoreBase, hasInitialProjectPath: true }), false);
+});
+
+test('shouldRestoreLastSession skips after it has already restored once', () => {
+  assert.equal(shouldRestoreLastSession({ ...restoreBase, alreadyRestored: true }), false);
+});
+
+test('shouldRestoreLastSession never clobbers an explicit user selection', () => {
+  // Regression: an early manual project click must not be overwritten when the
+  // projects payload arrives a moment later and re-runs the restore effect.
+  assert.equal(shouldRestoreLastSession({ ...restoreBase, userHasSelected: true }), false);
 });

@@ -16,6 +16,7 @@ import {
   clearLastOpenedSessionId,
   findProjectSessionById,
   readLastOpenedSessionId,
+  shouldRestoreLastSession,
   writeLastOpenedSessionId,
 } from './lastOpenedSession';
 import type { SessionActivityMap } from './useSessionProtection';
@@ -920,9 +921,22 @@ export function useProjectsState({
 
   // 挂载且 URL 无 sessionId（非「打开会话」）时，恢复上次打开的 session。
   // 每次 useProjectsState 挂载只恢复一次；AppContent 从 /tasks 等路由进入 / 会全新挂载。
+  // Set once the user explicitly picks a project/session from the sidebar, so
+  // the restore-last-session effect below never overwrites their choice.
+  const userSelectedRef = useRef(false);
   const restoredOnceRef = useRef(false);
   useEffect(() => {
-    if (sessionId || projects.length === 0 || restoredOnceRef.current || initialProjectPath) {
+    if (
+      !shouldRestoreLastSession({
+        hasUrlSessionId: Boolean(sessionId),
+        projectCount: projects.length,
+        alreadyRestored: restoredOnceRef.current,
+        hasInitialProjectPath: Boolean(initialProjectPath),
+        // A manual project/session pick must never be clobbered when the
+        // projects payload lands a moment later and re-runs this effect.
+        userHasSelected: userSelectedRef.current,
+      })
+    ) {
       return;
     }
     const lastId = readLastOpenedSessionId();
@@ -943,6 +957,7 @@ export function useProjectsState({
 
   const handleProjectSelect = useCallback(
     (project: Project) => {
+      userSelectedRef.current = true;
       setSelectedProject(project);
       setSelectedSession(null);
       navigate('/');
@@ -956,6 +971,7 @@ export function useProjectsState({
 
   const handleSessionSelect = useCallback(
     (session: ProjectSession) => {
+      userSelectedRef.current = true;
       clearSessionAttention(session.id);
       setSelectedSession(session);
 
