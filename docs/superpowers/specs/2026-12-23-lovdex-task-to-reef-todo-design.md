@@ -58,7 +58,7 @@
   - 远程待办被删（`todo-update` 找不到 id）→ 重新 `todo-add` 并更新关联。
 - 关联表 `reef_todo_links(task_id TEXT PRIMARY KEY, todo_id TEXT NOT NULL, last_payload_hash TEXT NOT NULL, updated_at TEXT)`（在 `initializeDatabase()` 之后初始化，遵循新表初始化约定）。
 - 幂等：把映射后的待办字段序列化求 hash，与 `last_payload_hash` 相同则不写（`task_upserted` 会多次 emit，避免重复打 REEF）。
-- 状态变化时在 `progress` 里带一句进展（如 AI 判定摘要或状态转移），skill 会写入 `history`。
+- 不传 `progress`：skill 的 todo-update 自身会在 history 里记录状态/优先级/标题/截止/标签变化；Lovdex 同步时按同样规则追加 history。
 
 ### 3. 字段映射（纯函数 `mapTaskToTodo`）
 
