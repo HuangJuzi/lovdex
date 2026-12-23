@@ -167,6 +167,9 @@ export function createReefTodoSyncService(deps: ReefTodoSyncDeps): ReefTodoSyncS
   }
 
   async function syncTaskNow(task: TaskRow): Promise<void> {
+    // 定时任务的每次运行都会生成一条新 task（同一 source_schedule_id），逐条
+    // 镜像会在待办里堆出「每 30 分钟一条」的噪音。定时运行不进 REEF 待办。
+    if (task.source_schedule_id) return;
     const session = deps.client.readSession();
     if (!session?.tgt || !session.user) return;
     const base = baseFor(session.user);

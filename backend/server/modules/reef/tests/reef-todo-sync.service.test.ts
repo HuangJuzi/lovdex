@@ -214,3 +214,25 @@ test('concurrent syncs are serialized (second sees first write, no lost update)'
     ['T001', 'T002'],
   );
 });
+
+test('scheduled-task runs (source_schedule_id set) are never mirrored', async () => {
+  const { svc, writes, docs, map } = setup();
+  await svc.syncTask(task({ task_id: 's1', source_schedule_id: 'sched-1' }));
+  await svc.syncTask(task({ task_id: 's2', source_schedule_id: 'sched-1', status: 'done' }));
+  assert.equal(writes.length, 0);
+  assert.equal(docs.size, 0);
+  assert.equal(map.size, 0);
+});
+
+test('scheduled-task run that already had a link is skipped too', async () => {
+  const { svc, map, writes } = setup();
+  map.set('s1', {
+    task_id: 's1',
+    todo_id: 'T011',
+    last_payload_hash: 'stale',
+    archive_month: null,
+    updated_at: '',
+  });
+  await svc.syncTask(task({ task_id: 's1', source_schedule_id: 'sched-1', status: 'done' }));
+  assert.equal(writes.length, 0);
+});
