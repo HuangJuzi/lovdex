@@ -325,6 +325,16 @@ CREATE TABLE IF NOT EXISTS quick_replies (
 CREATE INDEX IF NOT EXISTS idx_quick_replies_last_used ON quick_replies(last_used_at);
 `;
 
+export const REEF_TODO_LINKS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS reef_todo_links (
+    task_id           TEXT PRIMARY KEY NOT NULL,
+    todo_id           TEXT NOT NULL,
+    last_payload_hash TEXT NOT NULL,
+    archive_month     TEXT,
+    updated_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+`;
+
 export const INIT_SCHEMA_SQL = `
 -- Initialize authentication database
 PRAGMA foreign_keys = ON;
@@ -392,6 +402,8 @@ CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(read_at, cr
 CREATE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(dedupe_key, read_at);
 
 ${QUICK_REPLIES_TABLE_SCHEMA_SQL}
+
+${REEF_TODO_LINKS_TABLE_SCHEMA_SQL}
 `;
 
 export const SKILL_SYNC_AUDIT_TABLE_SCHEMA_SQL = `
