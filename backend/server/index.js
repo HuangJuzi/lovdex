@@ -104,6 +104,12 @@ import {
     createQuickRepliesService,
     buildQuickRepliesRouter,
 } from './modules/quick-replies/index.js';
+import {
+    createReefClient,
+    createReefTodoLinksDb,
+    createReefTodoSyncService,
+    buildReefRouter,
+} from './modules/reef/index.js';
 import { getOperatorConfig } from './modules/operators/operator.config.js';
 import { createOperatorExecService } from './modules/operators/operator-exec.service.js';
 import { buildOperatorSkillExecRouter } from './modules/operators/operator-skill-exec.routes.js';
@@ -543,6 +549,11 @@ const broadcastTask = (event) => {
 // "no such table"，导致后端启动即崩。所以这里只声明占位，实例化统一放到
 // startServer() 的 initializeDatabase() 之后（见下）。
 let notificationsService;
+// REEF 任务镜像：reef_todo_links 表同样在 initializeDatabase() 里建，所以
+// reefTodoSync 也要等 startServer() 里建完表再赋值（见下）。onTaskUpserted
+// 回调在每次 emit 时才读这个变量，模块顶层的 createTasksService 可以先接线。
+let reefTodoSync;
+const reefClient = createReefClient();
 // 标题为空时用 LLM（默认 DeepSeek Flash，可在 Operator 设置里换）从 description
 // 提炼一个短名。走与任务上下文压缩同一条 headless 一次性调用路径；失败/超时一律
 // 返回 null，调用方据此降级到需求首行兜底 —— 取名失败绝不能导致建任务/存定时任务
@@ -601,6 +612,12 @@ const tasksService = createTasksService(tasksDb, {
             onError: (e) =>
                 console.error('[task-context] compression failed', { taskId, sourceSessionId, mode }, e),
         });
+    },
+    // 任务任何 upsert（创建/改字段/状态变化/判定/归档）都镜像到 REEF 待办；
+    // 未登录 REEF 时 syncTask 内部直接 no-op，绝不影响任务本身。
+    onTaskUpserted: (task) => {
+        if (!reefTodoSync) return;
+        void reefTodoSync.syncTask(task);
     },
 });
 // Wire session lifecycle → task status transitions (task↔session linkage).
@@ -824,6 +841,9 @@ app.use('/api/worktrees', authenticateToken, worktreesRoutes);
 
 // Operator settings API (protected) — read/update operator automation config.
 app.use('/api/operator/settings', authenticateToken, buildOperatorRouter());
+
+// REEF 登录与状态（设置页 REEF Tab 使用）
+app.use('/api/reef', authenticateToken, buildReefRouter({ client: reefClient }));
 
 // Operator skill-execution settings API (protected) — allowlist config,
 // credential status/write/test, and the exec audit viewer (all sanitized).
@@ -2445,6 +2465,19 @@ async function startServer() {
         // createQuickRepliesDb 里的 prepare 会校验表存在。
         const quickRepliesService = createQuickRepliesService(createQuickRepliesDb());
         app.use('/api/quick-replies', authenticateToken, buildQuickRepliesRouter(quickRepliesService));
+
+        // REEF 待办镜像服务：reef_todo_links 表刚由 initializeDatabase() 建好。
+        // 项目名取 custom_project_name，回退路径末段。
+        reefTodoSync = createReefTodoSyncService({
+            client: reefClient,
+            links: createReefTodoLinksDb(),
+            getProjectName: (projectPath) => {
+                const row = projectsDb.getProjectPath(projectPath);
+                const custom = row?.custom_project_name?.trim();
+                if (custom) return custom;
+                return path.posix.basename(String(projectPath).replace(/\\/g, '/'));
+            },
+        });
 
         // 启动时比对内置 vs 已安装版本，落后就发一条 info 通知（进收件箱、
         // 计角标、不弹窗）。失败绝不阻塞启动。

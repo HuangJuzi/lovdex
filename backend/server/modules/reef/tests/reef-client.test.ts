@@ -181,7 +181,7 @@ test('readDoc rejects content whose sha256 mismatches', async () => {
       if (String(url).includes('/mcp/rpc')) {
         const body = JSON.parse(String(init?.body));
         if (body.params?.name === 'apiafile.docs.download') {
-          const json = await res.json();
+          const json: any = await res.json();
           const payload = JSON.parse(json.result.content[0].text);
           payload.content_sha256 = sha('other');
           json.result.content[0].text = JSON.stringify(payload);

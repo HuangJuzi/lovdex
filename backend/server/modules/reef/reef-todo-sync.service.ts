@@ -54,11 +54,15 @@ function applyTodoUpdate(item: ReefTodo, mapped: MappedTodo, ts: string): boolea
   const notes: string[] = [];
   const changed: string[] = [];
   if (item.status !== mapped.status) notes.push(`[状态 ${item.status}→${mapped.status}]`);
-  for (const key of ['title', 'priority', 'due', 'tags', 'detail'] as const) {
+  for (const key of ['title', 'due', 'tags', 'detail'] as const) {
     if (item[key] !== mapped[key]) {
       changed.push(FIELD_NAMES[key]);
       item[key] = mapped[key];
     }
+  }
+  if (item.priority !== mapped.priority) {
+    changed.push(FIELD_NAMES.priority);
+    item.priority = mapped.priority;
   }
   if (item.status !== mapped.status) {
     item.status = mapped.status;
