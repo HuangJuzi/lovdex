@@ -68,6 +68,10 @@ function isExistsError(message: string): boolean {
   return message.includes('已存在') || message.includes('EXISTS');
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 export function createReefClient(options: ReefClientOptions = {}): ReefClient {
   const sessionPath = options.sessionPath ?? defaultSessionPath();
   const doFetch = options.fetch ?? fetch;
@@ -120,7 +124,7 @@ export function createReefClient(options: ReefClientOptions = {}): ReefClient {
     }
   }
 
-  async function rpc(method: string, params: unknown, tgt?: string | null): Promise<any> {
+  async function rpc(method: string, params: unknown, tgt?: string | null): Promise<Record<string, unknown>> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const ticket = tgt === undefined ? readSession()?.tgt ?? null : tgt;
     if (ticket) headers['X-MCP-TGT'] = ticket;
@@ -136,20 +140,22 @@ export function createReefClient(options: ReefClientOptions = {}): ReefClient {
     }
     const raw = await res.text();
     if (!res.ok) throw new ReefError(`HTTP ${res.status}: ${raw.slice(0, 500)}`);
-    let json: any;
+    let json: unknown;
     try {
       json = JSON.parse(raw);
     } catch (err) {
       throw new ReefError(`reef 返回非法 JSON：${err instanceof Error ? err.message : String(err)}`);
     }
+    if (!isRecord(json)) throw new ReefError('reef 返回格式异常');
     if (json.error) throw new ReefError(JSON.stringify(json.error));
-    return json.result ?? {};
+    return isRecord(json.result) ? json.result : {};
   }
 
-  async function call(tool: string, args: Record<string, unknown>, tgt?: string | null): Promise<any> {
+  async function call(tool: string, args: Record<string, unknown>, tgt?: string | null): Promise<unknown> {
     const result = await rpc('tools/call', { name: tool, arguments: args }, tgt);
     const content = Array.isArray(result.content) ? result.content : [];
-    const text = content[0]?.text ?? '';
+    const first: unknown = content[0];
+    const text = isRecord(first) && typeof first.text === 'string' ? first.text : '';
     if (result.isError) throw new ReefError(text || 'reef 工具调用失败');
     try {
       return JSON.parse(text);
@@ -178,7 +184,7 @@ export function createReefClient(options: ReefClientOptions = {}): ReefClient {
   }
 
   async function readDoc(docPath: string): Promise<ReefDocMeta> {
-    let meta: any;
+    let meta: unknown;
     try {
       meta = await call('apiafile.docs.download', { path: docPath });
     } catch (err) {
@@ -186,6 +192,7 @@ export function createReefClient(options: ReefClientOptions = {}): ReefClient {
       if (isNotFoundError(msg)) return { content: null, version: null };
       throw err;
     }
+    if (!isRecord(meta) || typeof meta.url !== 'string') throw new ReefError(`reef 下载响应异常：${docPath}`);
     let res: Response;
     try {
       res = await doFetch(meta.url);
@@ -198,7 +205,8 @@ export function createReefClient(options: ReefClientOptions = {}): ReefClient {
     if (expected && sha256Hex(buf) !== expected) {
       throw new ReefError(`reef 文件校验失败：${docPath}`);
     }
-    return { content: buf.toString('utf8'), version: meta.version ?? null };
+    const version = typeof meta.version === 'number' ? meta.version : null;
+    return { content: buf.toString('utf8'), version };
   }
 
   async function writeDoc(docPath: string, text: string, baseVersion?: number | null): Promise<void> {
@@ -210,10 +218,13 @@ export function createReefClient(options: ReefClientOptions = {}): ReefClient {
     };
     if (baseVersion != null) args.base_version = Number(baseVersion);
     await ensureDir(path.posix.dirname(docPath));
-    const begin = await call('apiafile.docs.upload_begin', args);
-    const mode = begin?.mode;
+    const begin: unknown = await call('apiafile.docs.upload_begin', args);
+    if (!isRecord(begin)) throw new ReefError('reef 上传响应异常');
+    const mode = begin.mode;
     if (mode === 'instant') return;
-    if (mode !== 'single') throw new ReefError(`reef 上传返回不支持的模式：${String(mode)}`);
+    if (mode !== 'single' || typeof begin.url !== 'string') {
+      throw new ReefError(`reef 上传返回不支持的模式：${String(mode)}`);
+    }
     const put = await doFetch(begin.url, {
       method: 'PUT',
       body: data,
@@ -225,10 +236,10 @@ export function createReefClient(options: ReefClientOptions = {}): ReefClient {
 
   async function tree(dirPath: string): Promise<Array<{ name: string; path: string; type: string }>> {
     const res = await call('apiafile.docs.tree', { path: dirPath, depth: 1 });
-    const entries = res && Array.isArray(res.entries) ? res.entries : [];
+    const entries = isRecord(res) && Array.isArray(res.entries) ? res.entries : [];
     return entries
-      .filter((e: any) => e && typeof e === 'object')
-      .map((e: any) => ({ name: String(e.name ?? ''), path: String(e.path ?? ''), type: String(e.type ?? '') }));
+      .filter((e): e is Record<string, unknown> => isRecord(e))
+      .map((e) => ({ name: String(e.name ?? ''), path: String(e.path ?? ''), type: String(e.type ?? '') }));
   }
 
   async function login(input: ReefLoginInput): Promise<ReefLoginResult> {
@@ -238,12 +249,10 @@ export function createReefClient(options: ReefClientOptions = {}): ReefClient {
       args.verifyCode = input.code;
     }
     const data = await call('sso_login', args, null);
-    if (data && typeof data === 'object' && (data as any).status === 'need_2fa') {
-      return { status: 'need_2fa', challengeId: String((data as any).challengeId ?? '') };
+    if (isRecord(data) && data.status === 'need_2fa') {
+      return { status: 'need_2fa', challengeId: String(data.challengeId ?? '') };
     }
-    const tgt = data && typeof data === 'object'
-      ? ((data as any).tgt || (data as any).TGT || (data as any).ticket)
-      : null;
+    const tgt = isRecord(data) ? (data.tgt || data.TGT || data.ticket) : null;
     if (!tgt || typeof tgt !== 'string') {
       throw new ReefError(`reef 登录未返回有效凭据：${typeof data === 'string' ? data : JSON.stringify(data)}`);
     }

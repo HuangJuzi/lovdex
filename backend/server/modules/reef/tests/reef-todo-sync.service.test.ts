@@ -209,5 +209,8 @@ test('concurrent syncs are serialized (second sees first write, no lost update)'
   ]);
   const active = readTodos();
   assert.equal(active.length, 2);
-  assert.deepEqual(active.map((t: any) => t.id).sort(), ['T001', 'T002']);
+  assert.deepEqual(
+    active.map((t: { id: string }) => t.id).sort(),
+    ['T001', 'T002'],
+  );
 });

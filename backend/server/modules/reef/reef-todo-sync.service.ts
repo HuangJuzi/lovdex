@@ -110,14 +110,16 @@ export function createReefTodoSyncService(deps: ReefTodoSyncDeps): ReefTodoSyncS
   async function readTodosDoc(docPath: string): Promise<TodosDoc> {
     const { content, version } = await deps.client.readDoc(docPath);
     if (content == null) return { todos: [], version };
-    let data: any;
+    let data: unknown;
     try {
       data = JSON.parse(content);
     } catch {
       throw new Error(`${docPath} 解析失败`);
     }
-    if (!data || !Array.isArray(data.todos)) throw new Error(`${docPath} 格式异常：应包含 todos 数组`);
-    return { todos: data.todos as ReefTodo[], version };
+    if (!data || typeof data !== 'object' || !Array.isArray((data as { todos?: unknown }).todos)) {
+      throw new Error(`${docPath} 格式异常：应包含 todos 数组`);
+    }
+    return { todos: (data as { todos: ReefTodo[] }).todos, version };
   }
 
   async function writeTodosDoc(

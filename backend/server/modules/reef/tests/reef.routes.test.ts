@@ -43,28 +43,36 @@ async function invoke(
   method: 'get' | 'post',
   path: string,
   body?: unknown,
-): Promise<{ status: number; body: any }> {
+): Promise<{ status: number; body: unknown }> {
+  type Handler = (req: unknown, res: unknown, next: (err?: unknown) => void) => void;
   const router = buildReefRouter({ client }) as unknown as {
-    stack: Array<{ route?: { methods: Record<string, boolean>; path: string; stack: Array<{ handle: Function }> } }>;
+    stack: Array<{ route?: { methods: Record<string, boolean>; path: string; stack: Array<{ handle: Handler }> } }>;
   };
   const layer = router.stack.find((l) => l.route && l.route.methods[method] && l.route.path === path);
   assert.ok(layer?.route, `route ${method.toUpperCase()} ${path} not registered`);
-  const req: any = { method: method.toUpperCase(), url: path, body, headers: {}, query: {}, params: {} };
+  const req: Record<string, unknown> = {
+    method: method.toUpperCase(),
+    url: path,
+    body,
+    headers: {},
+    query: {},
+    params: {},
+  };
   let resolveDone!: () => void;
   const done = new Promise<void>((r) => {
     resolveDone = r;
   });
-  const res: any = {
+  const res = {
     statusCode: 200,
-    body: undefined,
+    body: undefined as unknown,
     status(code: number) {
-      this.statusCode = code;
-      return this;
+      res.statusCode = code;
+      return res;
     },
     json(b: unknown) {
-      this.body = b;
+      res.body = b;
       resolveDone();
-      return this;
+      return res;
     },
     setHeader() {},
     end() {
@@ -94,13 +102,14 @@ test('GET /status returns loggedIn false without session', async () => {
 
 test('GET /status returns loggedIn true with valid whoami', async () => {
   const res = await invoke(makeClient({ session: { user: 'alice', tgt: 'TGT' } }), 'get', '/status');
-  assert.equal(res.body.loggedIn, true);
-  assert.equal(res.body.user, 'alice');
+  const body = res.body as { loggedIn: boolean; user: string };
+  assert.equal(body.loggedIn, true);
+  assert.equal(body.user, 'alice');
 });
 
 test('GET /status reports loggedIn false when whoami fails', async () => {
   const res = await invoke(makeClient({ session: { user: 'alice', tgt: 'TGT' }, whoamiFails: true }), 'get', '/status');
-  assert.equal(res.body.loggedIn, false);
+  assert.equal((res.body as { loggedIn: boolean }).loggedIn, false);
 });
 
 test('POST /login rejects missing credentials with 400', async () => {
