@@ -221,6 +221,13 @@ export function createTasksService(
      * synchronous and never awaits it.
      */
     onContextSourceProvided?: (taskId: string, sourceSessionId: string, mode: 'summary' | 'raw') => void;
+    /**
+     * Fired for every `task_upserted` broadcast (create, field update, status
+     * change, verdict, title write-back, archive). Fire-and-forget: wrapped in
+     * try/catch so a listener failure can never break a task mutation. Used by
+     * the REEF todo mirror.
+     */
+    onTaskUpserted?: (task: TaskRow, actor: 'user' | 'engine') => void;
   },
 ) {
   const resolveDb = db;
@@ -318,10 +325,16 @@ export function createTasksService(
   }
 
   function emit(event: TaskEventInput): void {
+    const timestamp = new Date().toISOString();
     if (event.kind === 'task_upserted') {
-      opts.broadcast({ ...event, task: decorate(event.task), timestamp: new Date().toISOString() });
+      opts.broadcast({ ...event, task: decorate(event.task), timestamp });
+      try {
+        opts.onTaskUpserted?.(event.task, event.actor);
+      } catch (err) {
+        console.warn('[tasks] onTaskUpserted hook failed', err instanceof Error ? err.message : err);
+      }
     } else {
-      opts.broadcast({ ...event, timestamp: new Date().toISOString() });
+      opts.broadcast({ ...event, timestamp });
     }
   }
 
