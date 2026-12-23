@@ -44,6 +44,11 @@
 ### 2. `backend/server/modules/reef/reef-todo-sync.service.ts`
 
 - 远程路径：`/users/<user>/personal-assistant/todos/todos.json`，`user` 取会话 JSON 的 `user`（可由 `ASSISTANT_REEF_BASE` 覆盖根目录，与 skill 对齐）。
+- 月度归档（与 skill 变更需求 `delivery-skills-hub/.../assistant-records/CHANGE-REQUEST-todo-archive.md` 对齐）：
+  - 活跃待办只留在 `todos/todos.json`；状态变为 `已完成`（含 Lovdex 的 `done` 与 `archived`）时，从 `todos.json` 移除并追加进 `todos/archive/<完成月份>.json`（结构 `{ schema: 1, month, updated_at, todos: [...] }`，条目字段不变，`id`/`history` 保留）。
+  - 同一待办已在归档文件里则按 `id` 覆盖更新，不重复追加。
+  - `next_todo_id` 取活跃 + 全部归档文件的最大 `T` 编号 + 1。
+  - 归档文件读写同样带 `base_version` + sha256 校验。
 - `todos.json` 顶层 `{ schema: 1, updated_at, todos: [...] }`，条目字段与 skill 完全一致：`id/title/status/priority/due/tags/created/updated/detail/history`；状态白名单 `待办/进行中/阻塞/已完成/已取消`，优先级 `高/中/低`，ID `T001` 递增。
 - 同步逻辑：
   - 未登录（会话文件无 `tgt`）→ 直接 no-op，不发任何网络请求。
