@@ -4,7 +4,8 @@ export type SettingsTab =
   | 'skills'
   | 'remote-hosts'
   | 'database'
-  | 'account';
+  | 'account'
+  | 'reef';
 
 export const SETTINGS_TABS: ReadonlyArray<{ key: SettingsTab; label: string }> = [
   { key: 'providers', label: 'Provider 设置' },
@@ -13,6 +14,7 @@ export const SETTINGS_TABS: ReadonlyArray<{ key: SettingsTab; label: string }> =
   { key: 'remote-hosts', label: '远程机器' },
   { key: 'database', label: '数据库' },
   { key: 'account', label: '账号' },
+  { key: 'reef', label: 'REEF' },
 ];
 
 // Derived from SETTINGS_TABS rather than hand-listed: a second literal is a

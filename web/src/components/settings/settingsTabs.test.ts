@@ -17,6 +17,7 @@ test('resolveSettingsTab maps known tab keys', () => {
   assert.equal(resolveSettingsTab('remote-hosts'), 'remote-hosts');
   assert.equal(resolveSettingsTab('database'), 'database');
   assert.equal(resolveSettingsTab('account'), 'account');
+  assert.equal(resolveSettingsTab('reef'), 'reef');
 });
 
 test('resolveSettingsTab rejects the retired models tab', () => {
@@ -28,7 +29,7 @@ test('resolveSettingsTab rejects the retired models tab', () => {
 test('SETTINGS_TABS lists the tabs in order', () => {
   assert.deepEqual(
     SETTINGS_TABS.map((t) => t.key),
-    ['providers', 'operator', 'skills', 'remote-hosts', 'database', 'account'],
+    ['providers', 'operator', 'skills', 'remote-hosts', 'database', 'account', 'reef'],
   );
 });
 

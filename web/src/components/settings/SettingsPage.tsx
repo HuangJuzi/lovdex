@@ -13,6 +13,7 @@ import { SkillSyncSettings } from './SkillSyncSettings';
 import { DatabaseSettingsForm } from './DatabaseSettingsForm';
 import { RemoteHostsSettingsSection } from './RemoteHostsSettingsSection';
 import { AccountSettingsSection } from './AccountSettingsSection';
+import { ReefSettingsSection } from './ReefSettingsSection';
 import { SETTINGS_TABS, resolveSettingsTab, type SettingsTab } from './settingsTabs';
 
 /**
@@ -102,6 +103,7 @@ export default function SettingsPage() {
               {activeTab === 'remote-hosts' && <RemoteHostsSettingsSection />}
               {activeTab === 'database' && <DatabaseSettingsForm />}
               {activeTab === 'account' && <AccountSettingsSection />}
+              {activeTab === 'reef' && <ReefSettingsSection />}
             </div>
           </div>
         </div>

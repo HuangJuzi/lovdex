@@ -456,6 +456,22 @@ export const api = {
     skillUninstall: () => authenticatedFetch('/api/notifications/skill/uninstall', { method: 'POST' }),
   },
 
+  // REEF 待办同步登录（设置页 REEF Tab）。密码只在请求体里一次性传递，不落本地存储。
+  reef: {
+    status: () => authenticatedFetch('/api/reef/status'),
+    login: (user, password) =>
+      authenticatedFetch('/api/reef/login', {
+        method: 'POST',
+        body: JSON.stringify({ user, password }),
+      }),
+    loginVerify: (user, password, challengeId, code) =>
+      authenticatedFetch('/api/reef/login/verify', {
+        method: 'POST',
+        body: JSON.stringify({ user, password, challengeId, code }),
+      }),
+    logout: () => authenticatedFetch('/api/reef/logout', { method: 'POST' }),
+  },
+
   // Skill sync (技能同步): plan/apply skill transfers between nodes.
   // Like every other namespace here, methods return the raw Response so the
   // caller can surface non-2xx error bodies instead of parsing them as data.
