@@ -24,8 +24,11 @@ const MAX_RAIL_ITEMS = 20;
 const MAX_SUMMARY_CHARS = 200;
 const MAX_SUMMARY_INPUT_CHARS = 12_000;
 const RAIL_ITEM_HEIGHT = 11;
+/** 移动端刻度热区高度（手指点按），容量计算与 CSS 保持一致。 */
+const RAIL_ITEM_HEIGHT_MOBILE = 16;
 const RAIL_HEIGHT_RATIO = 0.7;
 const MIN_CAPACITY = 3;
+const MIN_RAIL_CONTAINER_WIDTH = 280;
 const BOTTOM_THRESHOLD_PX = 60;
 const ATTACHMENT_LINE_RE = /^\[附件:[^\]]*\]$/;
 
@@ -196,10 +199,10 @@ export function computeRailCapacity(params: {
   height: number;
   isMobile: boolean;
 }): number {
-  if (params.isMobile) return 0;
-  if (!Number.isFinite(params.width) || params.width < 512) return 0;
+  if (!Number.isFinite(params.width) || params.width < MIN_RAIL_CONTAINER_WIDTH) return 0;
   if (!Number.isFinite(params.height) || params.height <= 0) return 0;
-  const fitted = Math.floor((params.height * RAIL_HEIGHT_RATIO) / RAIL_ITEM_HEIGHT);
+  const itemHeight = params.isMobile ? RAIL_ITEM_HEIGHT_MOBILE : RAIL_ITEM_HEIGHT;
+  const fitted = Math.floor((params.height * RAIL_HEIGHT_RATIO) / itemHeight);
   return Math.min(MAX_RAIL_ITEMS, Math.max(MIN_CAPACITY, fitted));
 }
 

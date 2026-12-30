@@ -10,7 +10,7 @@
 - 长对话消息区右侧显示一列可点击刻度，每条对应用户提问（最多最近 20 条）。
 - 悬停/聚焦刻度显示问题与回答摘要浮层；点击平滑跳转到对应消息并高亮约 2.4 秒。
 - 滚动时按阅读中线高亮当前激活刻度；滚动到底部（距底 ≤ 60px）激活最后一条。
-- 容器宽度 < 512px、移动端、容器高度 ≤ 0 时不显示。
+- 容器宽度 < 280px 或容器高度 ≤ 0 时不显示（移动端也显示，刻度热区放大到 24×16px，贴右边缘，消息区保留 28px 内边距）。
 - 支持键盘 `ArrowUp` / `ArrowDown` / `Home` / `End` / `Escape`，roving tabindex。
 - 不做 UI 开关（用户已确认）；默认开启，读取 `localStorage: openclaw.chat-history-rail.v1`（值 `"false"` 时隐藏），读写异常降级为默认开启。
 
@@ -35,7 +35,7 @@
 
 - `buildChatHistoryRailItems(messages)`：过滤、去重、问题/回答摘要，保留最近 20 条；`displayIndex` 为消息在传入数组中的下标。
 - `summarizeRailText(raw)`：去 `<think>` 与 Markdown 标记，合并空白，按 grapheme 截断 200 字符（输入先截 12000 字符）。
-- `computeRailCapacity({ width, height, isMobile })`：`floor(height * 0.7 / 11)`，clamp 到 `[3, 20]`；移动端/宽度 < 512/高度 ≤ 0 返回 0。
+- `computeRailCapacity({ width, height, isMobile })`：桌面 `floor(height * 0.7 / 11)`、移动端 `floor(height * 0.7 / 16)`，clamp 到 `[3, 20]`；宽度 < 280 或高度 ≤ 0 返回 0。
 - `resolveActiveRailItemIndex(...)`：距底 ≤ 60px 返回最后一条；否则找 `displayIndex <= readingDisplayIndex` 的最后一条，找不到返回 0。
 
 ### 2. 偏好层 `web/src/components/chat/utils/chatHistoryRailPreference.ts`

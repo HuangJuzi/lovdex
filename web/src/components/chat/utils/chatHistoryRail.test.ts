@@ -138,8 +138,10 @@ test('computeRailCapacity 按容器尺寸与移动端限制容量', () => {
   assert.equal(computeRailCapacity({ width: 800, height: 200, isMobile: false }), 12);
   assert.equal(computeRailCapacity({ width: 800, height: 10, isMobile: false }), 3);
   assert.equal(computeRailCapacity({ width: 800, height: 0, isMobile: false }), 0);
-  assert.equal(computeRailCapacity({ width: 511, height: 800, isMobile: false }), 0);
-  assert.equal(computeRailCapacity({ width: 800, height: 800, isMobile: true }), 0);
+  assert.equal(computeRailCapacity({ width: 279, height: 800, isMobile: false }), 0);
+  assert.equal(computeRailCapacity({ width: 390, height: 844, isMobile: true }), 20);
+  assert.equal(computeRailCapacity({ width: 390, height: 200, isMobile: true }), 8);
+  assert.equal(computeRailCapacity({ width: 390, height: 0, isMobile: true }), 0);
 });
 
 test('resolveActiveRailItemIndex 按底部阈值与阅读中线定位激活刻度', () => {

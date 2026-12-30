@@ -1138,6 +1138,37 @@ input[type="date"].date-empty::-webkit-datetime-edit {
   }
 }
 
+/* 移动端：刻度贴右边缘、热区加大到适合手指点按，消息区留出窄内边距。 */
+@media (max-width: 767px) {
+  .chat-messages-pane--with-history-rail {
+    padding-right: 28px;
+  }
+
+  .chat-history-rail {
+    right: 4px;
+    width: 24px;
+  }
+
+  .chat-history-rail__tick {
+    width: 24px;
+    height: 16px;
+  }
+
+  .chat-history-rail__tick-line {
+    width: 14px;
+    height: 2px;
+    opacity: 0.25;
+  }
+
+  .chat-history-rail__tick--active .chat-history-rail__tick-line {
+    opacity: 0.5;
+  }
+
+  .chat-history-rail__preview {
+    width: min(260px, calc(100vw - 48px));
+  }
+}
+
 .chat-message.chat-history-rail-highlight {
   background: hsl(var(--chart-6) / 0.06);
   border-radius: 10px;
