@@ -144,6 +144,8 @@ function ChatInterface({
     visibleMessages,
     loadEarlierMessages,
     loadAllMessages,
+    revealMessageAtIndex,
+    setHistoryRailJumpActive,
     allMessagesLoaded,
     isLoadingAllMessages,
     loadAllJustFinished,
@@ -416,11 +418,17 @@ function ChatInterface({
   );
 
   const historyRail = useChatHistoryRail({
-    messages: visibleMessages,
+    messages: chatMessages,
     containerRef: scrollContainerRef,
     sessionKey: `${selectedProject?.projectId ?? ''}:${currentSessionId ?? selectedSession?.id ?? ''}`,
     isMobile,
-    onBeforeJump: () => {
+    onBeforeJump: item => {
+      setHistoryRailJumpActive(true);
+      setIsUserScrolledUp(true);
+      revealMessageAtIndex(item.displayIndex);
+    },
+    onAfterJump: () => {
+      setHistoryRailJumpActive(false);
       setIsUserScrolledUp(true);
     },
   });

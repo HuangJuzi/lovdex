@@ -7,6 +7,7 @@ import type { Project, ProjectSession, LLMProvider } from '../../../types/app';
 import type { SessionStore, NormalizedMessage } from '../../../stores/useSessionStore';
 import type { ChatMessage } from '../types/types';
 import { createCachedDiffCalculator, type DiffCalculator } from '../utils/messageTransforms';
+import { readChatHistoryRailPreference } from '../utils/chatHistoryRailPreference';
 
 import { normalizedToChatMessages } from './useChatMessages';
 
@@ -130,6 +131,10 @@ export function useChatSessionState({
   const isLoadingSessionRef = useRef(false);
   const isLoadingMoreRef = useRef(false);
   const allMessagesLoadedRef = useRef(false);
+  const historyRailJumpRef = useRef(false);
+  const setHistoryRailJumpActive = useCallback((active: boolean) => {
+    historyRailJumpRef.current = active;
+  }, []);
   const pendingScrollRestoreRef = useRef<ScrollRestoreState | null>(null);
   const pendingInitialScrollRef = useRef(true);
   const messagesOffsetRef = useRef(0);
@@ -183,6 +188,7 @@ export function useChatSessionState({
     setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
     setAllMessagesLoaded(false);
     allMessagesLoadedRef.current = false;
+    historyRailJumpRef.current = false;
     setIsLoadingAllMessages(false);
     setLoadAllJustFinished(false);
     setShowLoadAllOverlay(false);
@@ -209,6 +215,8 @@ export function useChatSessionState({
   /* ---------------------------------------------------------------- */
 
   const activeSessionId = selectedSession?.id || currentSessionId || null;
+  const activeSessionIdRef = useRef<string | null>(null);
+  activeSessionIdRef.current = activeSessionId;
 
   // The activity indicator always reflects the latest status of the session
   // being viewed — never stale local UI state from the last time it was
@@ -378,6 +386,9 @@ export function useChatSessionState({
   const handleScroll = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
+    // 导航条跳转期间不要用滚动事件把 isUserScrolledUp 翻回 false（展开折叠历史
+    // 时的滚动锚定会短暂落到“接近底部”，从而触发自动跟底把跳转顶掉）。
+    if (historyRailJumpRef.current) return;
 
     const nearBottom = isNearBottom();
     setIsUserScrolledUp(!nearBottom);
@@ -528,6 +539,7 @@ export function useChatSessionState({
     setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
     setAllMessagesLoaded(false);
     allMessagesLoadedRef.current = false;
+    historyRailJumpRef.current = false;
     setIsLoadingAllMessages(false);
     setLoadAllJustFinished(false);
     setShowLoadAllOverlay(false);
@@ -563,6 +575,23 @@ export function useChatSessionState({
         if (slot.tokenUsage) setTokenBudget(slot.tokenUsage as Record<string, unknown>);
       }
       setIsLoadingSessionMessages(false);
+      // 导航条需要整段会话的用户提问：初始只拉了尾部 20 条，长会话里可能被
+      // tool/thinking 折叠完。这里串行补拉全量进 store，但不扩大
+      // visibleMessageCount，聊天区仍保持折叠；点击刻度时再按需展开。
+      if (slot?.hasMore && readChatHistoryRailPreference()) {
+        void sessionStore.fetchFromServer(selectedSessionId, {
+          limit: null,
+          offset: 0,
+        }).then(fullSlot => {
+          if (!fullSlot || fullSlot.status === 'error') return;
+          if (activeSessionIdRef.current !== selectedSessionId) return;
+          setHasMoreMessages(fullSlot.hasMore);
+          setTotalMessages(fullSlot.total);
+          messagesOffsetRef.current = fullSlot.total;
+          allMessagesLoadedRef.current = true;
+          setAllMessagesLoaded(true);
+        }).catch(() => {});
+      }
     }).catch(() => {
       setIsLoadingSessionMessages(false);
     });
@@ -749,6 +778,7 @@ export function useChatSessionState({
     if (!scrollContainerRef.current || chatMessages.length === 0) return;
     if (isLoadingMoreRef.current || isLoadingMoreMessages || pendingScrollRestoreRef.current) return;
     if (searchScrollActiveRef.current) return;
+    if (historyRailJumpRef.current) return;
 
     if (!isUserScrolledUp) {
       setTimeout(() => scrollToBottom(), 50);
@@ -834,6 +864,25 @@ export function useChatSessionState({
     setVisibleMessageCount((prev) => prev + 100);
   }, []);
 
+  // 让某条消息进入可见渲染窗口（不改变 store 数据）。用于导航条点击跳转到折叠在
+  // 「Load more」之后的消息：visibleMessages = chatMessages.slice(-visibleMessageCount)，
+  // 所以只要把窗口放大到包含该下标即可；额外带一点上文，避免目标只能贴在最顶端。
+  const revealMessageAtIndex = useCallback(
+    (displayIndex: number) => {
+      if (!Number.isFinite(displayIndex) || displayIndex < 0) return;
+      setVisibleMessageCount((prev) => {
+        const needed = chatMessages.length - displayIndex + 8;
+        return needed > prev ? needed : prev;
+      });
+    },
+    [chatMessages.length],
+  );
+
+  // 导航条需要覆盖整段会话的用户提问，而默认只加载尾部 20 条消息（长会话里可能全是
+  // tool/thinking，折叠起来就看不到用户提问）。初始加载后已在 session load effect
+  // 里静默补拉全量进 store，但不扩大 visibleMessageCount，聊天区仍保持折叠状态；
+  // 点击导航条刻度时再由 revealMessageAtIndex 按需展开。
+
   return {
     chatMessages,
     addMessage,
@@ -856,6 +905,8 @@ export function useChatSessionState({
     visibleMessages,
     loadEarlierMessages,
     loadAllMessages,
+    revealMessageAtIndex,
+    setHistoryRailJumpActive,
     allMessagesLoaded,
     isLoadingAllMessages,
     loadAllJustFinished,

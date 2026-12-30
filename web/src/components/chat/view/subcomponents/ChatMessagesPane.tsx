@@ -143,9 +143,12 @@ function ChatMessagesPane({
 
   const displayIndexByMessage = useMemo(() => {
     const map = new WeakMap<ChatMessage, number>();
-    visibleMessages.forEach((message, index) => map.set(message, index));
+    // visibleMessages 是 chatMessages 的尾部切片；这里统一用 chatMessages 的
+    // 绝对下标，导航条的 displayIndex 也基于 chatMessages，二者才能对上。
+    const offset = Math.max(0, chatMessages.length - visibleMessages.length);
+    visibleMessages.forEach((message, index) => map.set(message, index + offset));
     return map;
-  }, [visibleMessages]);
+  }, [chatMessages.length, visibleMessages]);
 
   // Stable, deterministic keys for the messages rendered this pass.
   //

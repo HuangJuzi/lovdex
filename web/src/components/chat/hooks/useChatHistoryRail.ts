@@ -21,7 +21,8 @@ export interface UseChatHistoryRailOptions {
   containerRef: RefObject<HTMLElement | null>;
   sessionKey: string;
   isMobile: boolean;
-  onBeforeJump?: () => Promise<void> | void;
+  onBeforeJump?: (item: ChatHistoryRailItem) => Promise<void> | void;
+  onAfterJump?: () => void;
 }
 
 export function useChatHistoryRail({
@@ -30,6 +31,7 @@ export function useChatHistoryRail({
   sessionKey,
   isMobile,
   onBeforeJump,
+  onAfterJump,
 }: UseChatHistoryRailOptions) {
   const [enabled] = useState(() => readChatHistoryRailPreference());
   const [allItems, setAllItems] = useState<ChatHistoryRailItem[]>(() =>
@@ -46,6 +48,8 @@ export function useChatHistoryRail({
   isMobileRef.current = isMobile;
   const onBeforeJumpRef = useRef(onBeforeJump);
   onBeforeJumpRef.current = onBeforeJump;
+  const onAfterJumpRef = useRef(onAfterJump);
+  onAfterJumpRef.current = onAfterJump;
   const sessionKeyRef = useRef(sessionKey);
   sessionKeyRef.current = sessionKey;
 
@@ -67,6 +71,7 @@ export function useChatHistoryRail({
   const lastItemsAtRef = useRef(0);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const afterJumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightedElRef = useRef<HTMLElement | null>(null);
 
   const updateActiveItem = useCallback(() => {
@@ -195,6 +200,11 @@ export function useChatHistoryRail({
       clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = null;
     }
+    if (afterJumpTimerRef.current) {
+      clearTimeout(afterJumpTimerRef.current);
+      afterJumpTimerRef.current = null;
+    }
+    onAfterJumpRef.current?.();
     highlightedElRef.current?.classList.remove(HIGHLIGHT_CLASS);
     highlightedElRef.current = null;
     scheduleItemsRefresh(true);
@@ -232,6 +242,10 @@ export function useChatHistoryRail({
         clearTimeout(highlightTimerRef.current);
         highlightTimerRef.current = null;
       }
+      if (afterJumpTimerRef.current) {
+        clearTimeout(afterJumpTimerRef.current);
+        afterJumpTimerRef.current = null;
+      }
       if (highlightedElRef.current) {
         highlightedElRef.current.classList.remove(HIGHLIGHT_CLASS);
       }
@@ -251,7 +265,13 @@ export function useChatHistoryRail({
     async (item: ChatHistoryRailItem) => {
       const startedSessionKey = sessionKeyRef.current;
       setPreviewItemId(null);
-      await onBeforeJumpRef.current?.();
+      const freshItem =
+        buildChatHistoryRailItems(messagesRef.current).find(
+          candidate => candidate.id === item.id,
+        ) ?? item;
+      // onBeforeJump 会展开被折叠的历史窗口（必要时），因此要等 React 提交后
+      // 再查 DOM；多帧重试，避免长历史一次渲染很多行时一帧内还没挂上。
+      await onBeforeJumpRef.current?.(freshItem);
       if (sessionKeyRef.current !== startedSessionKey) return false;
       const waitFrame = () =>
         new Promise<void>(resolve => {
@@ -261,29 +281,37 @@ export function useChatHistoryRail({
             setTimeout(resolve, 0);
           }
         });
-      await waitFrame();
-      if (sessionKeyRef.current !== startedSessionKey) return false;
-      const container = containerRef.current;
-      if (!container) return false;
-      const freshItem = buildChatHistoryRailItems(messagesRef.current)
-        .find(candidate => candidate.id === item.id);
-      const displayIndex = freshItem?.displayIndex ?? item.displayIndex;
-      const selector = `${ROW_SELECTOR}[data-display-index="${displayIndex}"]`;
-      let target = container.querySelector<HTMLElement>(selector);
-      if (!target) {
+      const selector = `${ROW_SELECTOR}[data-display-index="${freshItem.displayIndex}"]`;
+      let container = containerRef.current;
+      let target: HTMLElement | null = null;
+      for (let attempt = 0; attempt < 12; attempt++) {
         await waitFrame();
         if (sessionKeyRef.current !== startedSessionKey) return false;
+        container = containerRef.current;
+        if (!container) return false;
         target = container.querySelector<HTMLElement>(selector);
+        if (target) break;
       }
-      if (!target) return false;
-      const containerRect = container.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-      const targetTop = targetRect.top - containerRect.top + container.scrollTop;
-      const nextScrollTop = Math.max(0, targetTop - container.clientHeight * 0.2);
+      if (!container || !target) return false;
+      // 消息行有 content-visibility:auto，屏外行按估算高度参与布局；展开折叠历史
+      // 后直接算一次 scrollTo 会因高度估算漂移而落点不准。先平滑滚过去，等滚动/
+      // 布局稳定后再按真实位置校正几次。
+      const computeScrollTarget = () => {
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const relTop = targetRect.top - containerRect.top;
+        const desiredTop = container.clientHeight * 0.2;
+        return {
+          relTop,
+          desiredTop,
+          next: Math.max(0, container.scrollTop + relTop - desiredTop),
+        };
+      };
+      const first = computeScrollTarget();
       if (typeof container.scrollTo === 'function') {
-        container.scrollTo({ top: nextScrollTop, behavior: 'smooth' });
+        container.scrollTo({ top: first.next, behavior: 'smooth' });
       } else {
-        container.scrollTop = nextScrollTop;
+        container.scrollTop = first.next;
       }
       if (highlightedElRef.current && highlightedElRef.current !== target) {
         highlightedElRef.current.classList.remove(HIGHLIGHT_CLASS);
@@ -296,6 +324,38 @@ export function useChatHistoryRail({
         if (highlightedElRef.current === target) highlightedElRef.current = null;
         highlightTimerRef.current = null;
       }, HIGHLIGHT_DURATION_MS);
+      if (afterJumpTimerRef.current) clearTimeout(afterJumpTimerRef.current);
+      afterJumpTimerRef.current = setTimeout(() => {
+        afterJumpTimerRef.current = null;
+        onAfterJumpRef.current?.();
+      }, 800);
+
+      const waitScrollSettle = () =>
+        new Promise<void>(resolve => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            container?.removeEventListener('scrollend', finish);
+            resolve();
+          };
+          if (typeof container.addEventListener === 'function') {
+            container.addEventListener('scrollend', finish, { once: true });
+            setTimeout(finish, 500);
+          } else {
+            setTimeout(finish, 0);
+          }
+        });
+      await waitScrollSettle();
+      if (sessionKeyRef.current !== startedSessionKey) return false;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const { relTop, desiredTop, next } = computeScrollTarget();
+        if (Math.abs(relTop - desiredTop) <= 4) break;
+        container.scrollTop = next;
+        await waitFrame();
+        await waitFrame();
+        if (sessionKeyRef.current !== startedSessionKey) return false;
+      }
       return true;
     },
     [containerRef],
