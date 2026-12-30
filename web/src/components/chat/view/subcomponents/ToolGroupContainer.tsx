@@ -25,6 +25,7 @@ interface ToolGroupContainerProps {
   onGrantToolPermission?: (suggestion: ClaudePermissionSuggestion) => PermissionGrantResult | null | undefined;
   showRawParameters?: boolean;
   showThinking?: boolean;
+  displayIndex?: number;
   selectedProject?: Project | null;
   provider: Provider | string;
   getWorkflowState?: (toolId: string | undefined) => WorkflowState | undefined;
@@ -72,6 +73,7 @@ export default function ToolGroupContainer({
   onGrantToolPermission,
   showRawParameters,
   showThinking,
+  displayIndex,
   selectedProject,
   provider,
   getWorkflowState,
@@ -103,7 +105,11 @@ export default function ToolGroupContainer({
   }, [group.messages]);
 
   return (
-    <div className="chat-message tool px-3 sm:px-0" data-message-timestamp={group.timestamp || undefined}>
+    <div
+      className="chat-message tool px-3 sm:px-0"
+      data-message-timestamp={group.timestamp || undefined}
+      data-display-index={displayIndex}
+    >
       <button
         type="button"
         className={`group flex w-full items-center gap-2 border-l-2 ${borderClass} rounded-r-md bg-muted/25 px-3 py-2 text-left transition-colors hover:bg-muted/40 dark:bg-muted/10 dark:hover:bg-muted/20`}

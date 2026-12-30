@@ -9,9 +9,11 @@ import { useChatProviderState } from '../hooks/useChatProviderState';
 import { useChatSessionState } from '../hooks/useChatSessionState';
 import { useChatRealtimeHandlers } from '../hooks/useChatRealtimeHandlers';
 import { useChatComposerState } from '../hooks/useChatComposerState';
+import { useChatHistoryRail } from '../hooks/useChatHistoryRail';
 import { useSessionStore } from '../../../stores/useSessionStore';
 
 import ChatMessagesPane from './subcomponents/ChatMessagesPane';
+import ChatHistoryRail from './subcomponents/ChatHistoryRail';
 import ChatComposer from './subcomponents/ChatComposer';
 import CommandResultModal from './subcomponents/CommandResultModal';
 import { ResumeSessionOverlay } from './subcomponents/ResumeSessionOverlay';
@@ -38,6 +40,7 @@ function ChatInterface({
   showRawParameters,
   showThinking,
   sendByCtrlEnter,
+  isMobile = false,
   externalMessageUpdate,
   newSessionTrigger,
   onShowAllTasks,
@@ -361,6 +364,10 @@ function ChatInterface({
       if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) {
         return;
       }
+      const target = event.target as Element | null;
+      if (target && typeof target.closest === 'function' && target.closest('.chat-history-rail')) {
+        return;
+      }
 
       event.preventDefault();
       handleAbortSession();
@@ -407,6 +414,16 @@ function ChatInterface({
         })),
     [chatMessages],
   );
+
+  const historyRail = useChatHistoryRail({
+    messages: visibleMessages,
+    containerRef: scrollContainerRef,
+    sessionKey: `${selectedProject?.projectId ?? ''}:${currentSessionId ?? selectedSession?.id ?? ''}`,
+    isMobile,
+    onBeforeJump: () => {
+      setIsUserScrolledUp(true);
+    },
+  });
 
   // The currently-selected model for the active provider, resolved to its
   // human label from the live catalog (falls back to the raw value before the
@@ -458,60 +475,75 @@ function ChatInterface({
   return (
     <PermissionContext.Provider value={permissionContextValue}>
       <div className="flex h-full min-h-0 flex-col">
-        <ChatMessagesPane
-          scrollContainerRef={scrollContainerRef}
-          onWheel={handleScroll}
-          onTouchMove={handleScroll}
-          isLoadingSessionMessages={isLoadingSessionMessages}
-          isProcessing={isProcessing}
-          hasActivityIndicator={hasActivityIndicator}
-          chatMessages={chatMessages}
-          selectedSession={selectedSession}
-          currentSessionId={currentSessionId}
-          provider={provider}
-          setProvider={(nextProvider) => setProvider(nextProvider as Provider)}
-          textareaRef={textareaRef}
-          claudeModel={claudeModel}
-          setClaudeModel={setClaudeModel}
-          codexModel={codexModel}
-          setCodexModel={setCodexModel}
-          opencodeModel={opencodeModel}
-          setOpenCodeModel={setOpenCodeModel}
-          qoderModel={qoderModel}
-          setQoderModel={setQoderModel}
-          dshModel={dshModel}
-          setDshModel={setDshModel}
-          providerModelCatalog={providerModelCatalog}
-          providerModelsLoading={providerModelsLoading}
-          tasksEnabled={false}
-          isTaskMasterInstalled={false}
-          onShowAllTasks={onShowAllTasks}
-          setInput={setInput}
-          isLoadingMoreMessages={isLoadingMoreMessages}
-          hasMoreMessages={hasMoreMessages}
-          totalMessages={totalMessages}
-          sessionMessagesCount={chatMessages.length}
-          visibleMessageCount={visibleMessageCount}
-          visibleMessages={visibleMessages}
-          loadEarlierMessages={loadEarlierMessages}
-          onLoadMore={handleLoadMore}
-          loadAllMessages={loadAllMessages}
-          allMessagesLoaded={allMessagesLoaded}
-          isLoadingAllMessages={isLoadingAllMessages}
-          loadAllJustFinished={loadAllJustFinished}
-          showLoadAllOverlay={showLoadAllOverlay}
-          createDiff={createDiff}
-          onFileOpen={onFileOpen}
-          onShowSettings={onShowSettings}
-          onGrantToolPermission={handleGrantToolPermission}
-          showRawParameters={showRawParameters}
-          showThinking={showThinking}
-          selectedProject={selectedProject}
-          getWorkflowState={sessionStore.getWorkflowState}
-          onWorkflowEdit={handleWorkflowEdit}
-          onWorkflowRerun={handleWorkflowRerun}
-          onWorkflowResume={handleWorkflowResume}
-        />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <ChatMessagesPane
+            scrollContainerRef={scrollContainerRef}
+            onWheel={handleScroll}
+            onTouchMove={handleScroll}
+            isLoadingSessionMessages={isLoadingSessionMessages}
+            isProcessing={isProcessing}
+            hasActivityIndicator={hasActivityIndicator}
+            chatMessages={chatMessages}
+            selectedSession={selectedSession}
+            currentSessionId={currentSessionId}
+            provider={provider}
+            setProvider={(nextProvider) => setProvider(nextProvider as Provider)}
+            textareaRef={textareaRef}
+            claudeModel={claudeModel}
+            setClaudeModel={setClaudeModel}
+            codexModel={codexModel}
+            setCodexModel={setCodexModel}
+            opencodeModel={opencodeModel}
+            setOpenCodeModel={setOpenCodeModel}
+            qoderModel={qoderModel}
+            setQoderModel={setQoderModel}
+            dshModel={dshModel}
+            setDshModel={setDshModel}
+            providerModelCatalog={providerModelCatalog}
+            providerModelsLoading={providerModelsLoading}
+            tasksEnabled={false}
+            isTaskMasterInstalled={false}
+            onShowAllTasks={onShowAllTasks}
+            setInput={setInput}
+            isLoadingMoreMessages={isLoadingMoreMessages}
+            hasMoreMessages={hasMoreMessages}
+            totalMessages={totalMessages}
+            sessionMessagesCount={chatMessages.length}
+            visibleMessageCount={visibleMessageCount}
+            visibleMessages={visibleMessages}
+            loadEarlierMessages={loadEarlierMessages}
+            onLoadMore={handleLoadMore}
+            loadAllMessages={loadAllMessages}
+            allMessagesLoaded={allMessagesLoaded}
+            isLoadingAllMessages={isLoadingAllMessages}
+            loadAllJustFinished={loadAllJustFinished}
+            showLoadAllOverlay={showLoadAllOverlay}
+            createDiff={createDiff}
+            onFileOpen={onFileOpen}
+            onShowSettings={onShowSettings}
+            onGrantToolPermission={handleGrantToolPermission}
+            showRawParameters={showRawParameters}
+            showThinking={showThinking}
+            selectedProject={selectedProject}
+            getWorkflowState={sessionStore.getWorkflowState}
+            onWorkflowEdit={handleWorkflowEdit}
+            onWorkflowRerun={handleWorkflowRerun}
+            onWorkflowResume={handleWorkflowResume}
+            historyRailVisible={historyRail.showRail}
+          />
+          {historyRail.showRail && (
+            <ChatHistoryRail
+              items={historyRail.items}
+              activeItemId={historyRail.activeItemId}
+              previewItem={historyRail.previewItem}
+              top={historyRail.railTopPx}
+              onSelect={item => {
+                void historyRail.selectItem(item);
+              }}
+              onPreview={historyRail.setPreview}
+            />
+          )}
+        </div>
 
         <div className="relative flex-shrink-0">
           {isUserScrolledUp && chatMessages.length > 0 && (

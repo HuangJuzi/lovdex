@@ -72,6 +72,7 @@ interface ChatMessagesPaneProps {
   onGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
   showRawParameters?: boolean;
   showThinking?: boolean;
+  historyRailVisible?: boolean;
   selectedProject: Project;
   getWorkflowState: (toolId: string | undefined) => WorkflowState | undefined;
   onWorkflowEdit: (scriptPath: string) => void;
@@ -127,6 +128,7 @@ function ChatMessagesPane({
   onGrantToolPermission,
   showRawParameters,
   showThinking,
+  historyRailVisible,
   selectedProject,
   getWorkflowState,
   onWorkflowEdit,
@@ -138,6 +140,12 @@ function ChatMessagesPane({
     () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
     [visibleMessages, showThinking],
   );
+
+  const displayIndexByMessage = useMemo(() => {
+    const map = new WeakMap<ChatMessage, number>();
+    visibleMessages.forEach((message, index) => map.set(message, index));
+    return map;
+  }, [visibleMessages]);
 
   // Stable, deterministic keys for the messages rendered this pass.
   //
@@ -225,6 +233,8 @@ function ChatMessagesPane({
       onWheel={onWheel}
       onTouchMove={onTouchMove}
       className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
+        historyRailVisible ? 'chat-messages-pane--with-history-rail' : ''
+      } ${
         hasActivityIndicator ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
       }`}
     >
@@ -336,6 +346,7 @@ function ChatMessagesPane({
                     onGrantToolPermission={onGrantToolPermission}
                     showRawParameters={showRawParameters}
                     showThinking={showThinking}
+                    displayIndex={displayIndexByMessage.get(item.messages[item.messages.length - 1])}
                     selectedProject={selectedProject}
                     provider={provider}
                     getWorkflowState={getWorkflowState}
@@ -360,6 +371,7 @@ function ChatMessagesPane({
                   onGrantToolPermission={onGrantToolPermission}
                   showRawParameters={showRawParameters}
                   showThinking={showThinking}
+                  displayIndex={displayIndexByMessage.get(item)}
                   selectedProject={selectedProject}
                   provider={provider}
                   getWorkflowState={getWorkflowState}
