@@ -78,6 +78,11 @@ function hasRenderableUserContent(msg: RailSourceMessage): boolean {
   return Boolean(stripAttachmentLines(content) || hasAttachmentLine(content) || hasImages);
 }
 
+/** 真实用户提问：用户消息、非命令/压缩摘要/交互提示等，且有文字、图片或附件行。 */
+export function isRealUserQuestionMessage(msg: RailSourceMessage): boolean {
+  return !isExcludedUserMessage(msg) && hasRenderableUserContent(msg);
+}
+
 function stripThinkBlocks(text: string): string {
   return text.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '');
 }
@@ -177,8 +182,7 @@ export function buildChatHistoryRailItems(
   const items: ChatHistoryRailItem[] = [];
   for (let index = 0; index < messages.length; index++) {
     const msg = messages[index];
-    if (isExcludedUserMessage(msg)) continue;
-    if (!hasRenderableUserContent(msg)) continue;
+    if (!isRealUserQuestionMessage(msg)) continue;
     const identity = getMessageIdentityKey(msg, index);
     if (seen.has(identity)) continue;
     seen.add(identity);

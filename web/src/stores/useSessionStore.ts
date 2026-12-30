@@ -119,7 +119,7 @@ export interface SessionSlot {
   _lastServerRef: NormalizedMessage[];
   _lastRealtimeRef: NormalizedMessage[];
   /**
-   * @internal Monotonic ticket per server fetch (fetch/refresh/fetchMore) and
+   * @internal Monotonic ticket per server fetch (fetch/refresh) and
    * the ticket of the last response applied. Concurrent fetches for the same
    * session can resolve out of order — e.g. the `complete` refresh racing the
    * watcher-triggered refresh right as a queued message is flushed — and a
@@ -668,55 +668,6 @@ export function useSessionStore() {
   }, [getSlot, notify, seedWorkflowStateFromMessages]);
 
   /**
-   * Load older (paginated) messages and prepend to serverMessages.
-   */
-  const fetchMore = useCallback(async (
-    sessionId: string,
-    opts: {
-      limit?: number;
-    } = {},
-  ) => {
-    const slot = getSlot(sessionId);
-    if (!slot.hasMore) return slot;
-
-    const fetchTicket = ++slot._fetchSeq;
-    const params = new URLSearchParams();
-    const limit = opts.limit ?? 20;
-    params.append('limit', String(limit));
-    params.append('offset', String(slot.offset));
-
-    const qs = params.toString();
-    const url = `/api/providers/sessions/${encodeURIComponent(sessionId)}/messages${qs ? `?${qs}` : ''}`;
-
-    try {
-      const response = await authenticatedFetch(url);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = await response.json();
-      const data = body?.data ?? body;
-      const olderMessages: NormalizedMessage[] = data.messages || [];
-
-      // A full fetch/refresh replaced serverMessages while this page was in
-      // flight — prepending onto the new array would duplicate or misorder.
-      if (fetchTicket <= slot._appliedFetchSeq) {
-        return slot;
-      }
-      slot._appliedFetchSeq = fetchTicket;
-
-      // Prepend older messages (they're earlier in the conversation)
-      slot.serverMessages = [...olderMessages, ...slot.serverMessages];
-      seedWorkflowStateFromMessages(olderMessages);
-      slot.hasMore = Boolean(data.hasMore);
-      slot.offset = slot.offset + olderMessages.length;
-      recomputeMergedIfNeeded(slot);
-      notify(sessionId);
-      return slot;
-    } catch (error) {
-      console.error(`[SessionStore] fetchMore failed for ${sessionId}:`, error);
-      return slot;
-    }
-  }, [getSlot, notify, seedWorkflowStateFromMessages]);
-
-  /**
    * Assigns a stable id to a realtime frame that arrived without one (a few
    * gateway / replay frames carry no `id`). Without this the row would poison
    * `computeMerged`, whose `message.id.startsWith('local_')` guard crashes on
@@ -812,7 +763,7 @@ export function useSessionStore() {
       seedWorkflowStateFromMessages(fetched);
       slot.total = data.total ?? slot.serverMessages.length;
       slot.hasMore = Boolean(data.hasMore);
-      // offset 语义 = 「已从尾部消费的条数」（与 fetchFromServer/fetchMore 累积一致）。
+      // offset 语义 = 「已从尾部消费的条数」（与 fetchFromServer 累积一致）。
       slot.offset = Math.min(slot.serverMessages.length, slot.total);
       slot.fetchedAt = Date.now();
       // Only drop realtime rows the server transcript now owns. A blind clear
@@ -969,7 +920,6 @@ export function useSessionStore() {
     getSlot,
     has,
     fetchFromServer,
-    fetchMore,
     appendRealtime,
     appendRealtimeBatch,
     refreshFromServer,
@@ -987,7 +937,7 @@ export function useSessionStore() {
     getWorkflowState,
     getBackgroundTasks,
   }), [
-    getSlot, has, fetchFromServer, fetchMore,
+    getSlot, has, fetchFromServer,
     appendRealtime, appendRealtimeBatch, refreshFromServer,
     setActiveSession, setStatus, isStale, updateStreaming, finalizeStreaming,
     clearRealtime, getMessages, getSessionSlot,

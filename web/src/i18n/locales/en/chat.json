@@ -21,6 +21,11 @@
     "qoder": "Qoder",
     "dsh": "DeepSeek"
   },
+  "turn": {
+    "process": "Execution process",
+    "steps": "{{steps}} steps",
+    "toolCalls": "{{tools}} tool calls"
+  },
   "tools": {
     "settings": "Tool Settings",
     "error": "Tool Error",
@@ -176,19 +181,7 @@
       "description": "Ask questions about your code, request changes, or get help with development tasks"
     },
     "loading": {
-      "olderMessages": "Loading older messages...",
       "sessionMessages": "Loading session messages..."
-    },
-    "messages": {
-      "showingOf": "Showing {{shown}} of {{total}} messages",
-      "scrollToLoad": "Scroll up to load more",
-      "loadMore": "Load more",
-      "showingLast": "Showing last {{count}} messages ({{total}} total)",
-      "loadEarlier": "Load earlier messages",
-      "loadAll": "Load all messages",
-      "loadingAll": "Loading all messages...",
-      "allLoaded": "All messages loaded",
-      "perfWarning": "All messages loaded — scrolling may be slower. Click \"Scroll to bottom\" to restore performance."
     },
     "resume": {
       "title": "Resume a conversation",

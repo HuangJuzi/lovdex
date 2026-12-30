@@ -133,29 +133,16 @@ function ChatInterface({
     currentSessionId,
     setCurrentSessionId,
     isLoadingSessionMessages,
-    isLoadingMoreMessages,
-    hasMoreMessages,
-    totalMessages,
     isUserScrolledUp,
     setIsUserScrolledUp,
     tokenBudget,
     setTokenBudget,
-    visibleMessageCount,
-    visibleMessages,
-    loadEarlierMessages,
-    loadAllMessages,
-    revealMessageAtIndex,
+    searchExpandAll,
     setHistoryRailJumpActive,
-    allMessagesLoaded,
-    isLoadingAllMessages,
-    loadAllJustFinished,
-    showLoadAllOverlay,
     createDiff,
     scrollContainerRef,
     scrollToBottom,
-    scrollToBottomAndReset,
     handleScroll,
-    handleLoadMore,
   } = useChatSessionState({
     selectedProject,
     selectedSession,
@@ -422,10 +409,9 @@ function ChatInterface({
     containerRef: scrollContainerRef,
     sessionKey: `${selectedProject?.projectId ?? ''}:${currentSessionId ?? selectedSession?.id ?? ''}`,
     isMobile,
-    onBeforeJump: item => {
+    onBeforeJump: () => {
       setHistoryRailJumpActive(true);
       setIsUserScrolledUp(true);
-      revealMessageAtIndex(item.displayIndex);
     },
     onAfterJump: () => {
       setHistoryRailJumpActive(false);
@@ -513,19 +499,6 @@ function ChatInterface({
             isTaskMasterInstalled={false}
             onShowAllTasks={onShowAllTasks}
             setInput={setInput}
-            isLoadingMoreMessages={isLoadingMoreMessages}
-            hasMoreMessages={hasMoreMessages}
-            totalMessages={totalMessages}
-            sessionMessagesCount={chatMessages.length}
-            visibleMessageCount={visibleMessageCount}
-            visibleMessages={visibleMessages}
-            loadEarlierMessages={loadEarlierMessages}
-            onLoadMore={handleLoadMore}
-            loadAllMessages={loadAllMessages}
-            allMessagesLoaded={allMessagesLoaded}
-            isLoadingAllMessages={isLoadingAllMessages}
-            loadAllJustFinished={loadAllJustFinished}
-            showLoadAllOverlay={showLoadAllOverlay}
             createDiff={createDiff}
             onFileOpen={onFileOpen}
             onShowSettings={onShowSettings}
@@ -538,6 +511,7 @@ function ChatInterface({
             onWorkflowRerun={handleWorkflowRerun}
             onWorkflowResume={handleWorkflowResume}
             historyRailVisible={historyRail.showRail}
+            searchExpandAll={searchExpandAll}
           />
           {historyRail.showRail && (
             <ChatHistoryRail
@@ -558,7 +532,7 @@ function ChatInterface({
             <div className="pointer-events-none absolute -top-11 left-0 right-0 z-20 flex justify-center">
               <button
                 type="button"
-                onClick={scrollToBottomAndReset}
+                onClick={scrollToBottom}
                 aria-label={t('input.scrollToBottom', { defaultValue: 'Scroll to bottom' })}
                 className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full border border-border/50 bg-card text-muted-foreground shadow-sm transition-all duration-200 hover:bg-accent hover:text-foreground"
                 title={t('input.scrollToBottom', { defaultValue: 'Scroll to bottom' })}

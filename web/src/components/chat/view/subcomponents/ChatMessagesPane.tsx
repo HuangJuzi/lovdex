@@ -12,12 +12,14 @@ import type {
 import { api } from '../../../../utils/api';
 import { getIntrinsicMessageKey } from '../../utils/messageKeys';
 import { groupConsecutiveTools, isToolGroupItem } from '../../utils/toolGrouping';
+import type { MessageListItem } from '../../utils/toolGrouping';
+import { splitTurns } from '../../utils/turnFolding';
 import type { WorkflowState } from '../../tools/workflowState';
 
 import MessageComponent from './MessageComponent';
 import ProviderSelectionEmptyState from './ProviderSelectionEmptyState';
 import ToolGroupContainer from './ToolGroupContainer';
-import LoadAllMessagesOverlay from './LoadAllMessagesOverlay';
+import TurnGroup from './TurnGroup';
 
 const ALL_PROVIDERS: LLMProvider[] = ['claude', 'codex', 'opencode', 'qoder', 'dsh'];
 
@@ -52,20 +54,6 @@ interface ChatMessagesPaneProps {
   isTaskMasterInstalled: boolean | null;
   onShowAllTasks?: (() => void) | null;
   setInput: Dispatch<SetStateAction<string>>;
-  isLoadingMoreMessages: boolean;
-  hasMoreMessages: boolean;
-  totalMessages: number;
-  sessionMessagesCount: number;
-  visibleMessageCount: number;
-  visibleMessages: ChatMessage[];
-  loadEarlierMessages: () => void;
-  /** 点击「Load more」时再加载一页更早的消息（不再滚动自动加载）。 */
-  onLoadMore: () => void;
-  loadAllMessages: () => void;
-  allMessagesLoaded: boolean;
-  isLoadingAllMessages: boolean;
-  loadAllJustFinished: boolean;
-  showLoadAllOverlay: boolean;
   createDiff: any;
   onFileOpen?: (filePath: string, diffInfo?: unknown) => void;
   onShowSettings?: () => void;
@@ -73,6 +61,7 @@ interface ChatMessagesPaneProps {
   showRawParameters?: boolean;
   showThinking?: boolean;
   historyRailVisible?: boolean;
+  searchExpandAll?: boolean;
   selectedProject: Project;
   getWorkflowState: (toolId: string | undefined) => WorkflowState | undefined;
   onWorkflowEdit: (scriptPath: string) => void;
@@ -109,19 +98,6 @@ function ChatMessagesPane({
   isTaskMasterInstalled,
   onShowAllTasks,
   setInput,
-  isLoadingMoreMessages,
-  hasMoreMessages,
-  totalMessages,
-  sessionMessagesCount,
-  visibleMessageCount,
-  visibleMessages,
-  loadEarlierMessages,
-  onLoadMore,
-  loadAllMessages,
-  allMessagesLoaded,
-  isLoadingAllMessages,
-  loadAllJustFinished,
-  showLoadAllOverlay,
   createDiff,
   onFileOpen,
   onShowSettings,
@@ -129,6 +105,7 @@ function ChatMessagesPane({
   showRawParameters,
   showThinking,
   historyRailVisible,
+  searchExpandAll = false,
   selectedProject,
   getWorkflowState,
   onWorkflowEdit,
@@ -136,19 +113,31 @@ function ChatMessagesPane({
   onWorkflowResume,
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
-  const groupedVisibleMessages = useMemo(
-    () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
-    [visibleMessages, showThinking],
+  const turns = useMemo(
+    () => splitTurns(chatMessages, { isProcessing }),
+    [chatMessages, isProcessing],
   );
+
+  // 用户手动展开/折叠的覆盖状态；未覆盖时默认展开进行中的 turn。
+  const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    setExpandedOverrides({});
+  }, [selectedSession?.id, currentSessionId]);
+  // 手动覆盖绑定到具体 turn key：切走再切回时旧 key 已不存在，直接丢弃。
+  const effectiveOverrides = useMemo(() => {
+    const keys = new Set(turns.map(turn => turn.key));
+    const filtered: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(expandedOverrides)) {
+      if (keys.has(key)) filtered[key] = value;
+    }
+    return filtered;
+  }, [expandedOverrides, turns]);
 
   const displayIndexByMessage = useMemo(() => {
     const map = new WeakMap<ChatMessage, number>();
-    // visibleMessages 是 chatMessages 的尾部切片；这里统一用 chatMessages 的
-    // 绝对下标，导航条的 displayIndex 也基于 chatMessages，二者才能对上。
-    const offset = Math.max(0, chatMessages.length - visibleMessages.length);
-    visibleMessages.forEach((message, index) => map.set(message, index + offset));
+    chatMessages.forEach((message, index) => map.set(message, index));
     return map;
-  }, [chatMessages.length, visibleMessages]);
+  }, [chatMessages]);
 
   // Stable, deterministic keys for the messages rendered this pass.
   //
@@ -169,20 +158,88 @@ function ChatMessagesPane({
       occurrences.set(intrinsicKey, seen + 1);
       keys.set(message, seen === 0 ? intrinsicKey : `${intrinsicKey}__${seen}`);
     };
-    for (const item of groupedVisibleMessages) {
-      if (isToolGroupItem(item)) {
-        item.messages.forEach(assign);
-      } else {
-        assign(item);
-      }
-    }
+    for (const message of chatMessages) assign(message);
     return keys;
-  }, [groupedVisibleMessages]);
+  }, [chatMessages]);
 
   const getMessageKey = useCallback(
     (message: ChatMessage) =>
       messageKeyMap.get(message) ?? getIntrinsicMessageKey(message) ?? 'message-generated',
     [messageKeyMap],
+  );
+
+  const renderList = useCallback(
+    (items: MessageListItem[], initialPrev: ChatMessage | null) => {
+      let prevMessage: ChatMessage | null = initialPrev;
+      return items.map((item) => {
+        if (isToolGroupItem(item)) {
+          const groupPrevMessage = prevMessage;
+          prevMessage = item.messages[item.messages.length - 1] || prevMessage;
+
+          return (
+            <ToolGroupContainer
+              key={`tool-group-${getMessageKey(item.messages[0])}`}
+              group={item}
+              prevMessage={groupPrevMessage}
+              createDiff={createDiff}
+              getMessageKey={getMessageKey}
+              onFileOpen={onFileOpen}
+              onShowSettings={onShowSettings}
+              onGrantToolPermission={onGrantToolPermission}
+              showRawParameters={showRawParameters}
+              showThinking={showThinking}
+              displayIndex={displayIndexByMessage.get(item.messages[item.messages.length - 1])}
+              selectedProject={selectedProject}
+              provider={provider}
+              getWorkflowState={getWorkflowState}
+              onWorkflowEdit={onWorkflowEdit}
+              onWorkflowRerun={onWorkflowRerun}
+              onWorkflowResume={onWorkflowResume}
+            />
+          );
+        }
+
+        const messagePrevMessage = prevMessage;
+        prevMessage = item;
+
+        return (
+          <MessageComponent
+            key={getMessageKey(item)}
+            message={item}
+            prevMessage={messagePrevMessage}
+            createDiff={createDiff}
+            onFileOpen={onFileOpen}
+            onShowSettings={onShowSettings}
+            onGrantToolPermission={onGrantToolPermission}
+            showRawParameters={showRawParameters}
+            showThinking={showThinking}
+            displayIndex={displayIndexByMessage.get(item)}
+            selectedProject={selectedProject}
+            provider={provider}
+            getWorkflowState={getWorkflowState}
+            onWorkflowEdit={onWorkflowEdit}
+            onWorkflowRerun={onWorkflowRerun}
+            onWorkflowResume={onWorkflowResume}
+          />
+        );
+      });
+    },
+    [
+      createDiff,
+      displayIndexByMessage,
+      getMessageKey,
+      getWorkflowState,
+      onFileOpen,
+      onGrantToolPermission,
+      onShowSettings,
+      onWorkflowEdit,
+      onWorkflowRerun,
+      onWorkflowResume,
+      provider,
+      selectedProject,
+      showRawParameters,
+      showThinking,
+    ],
   );
 
   // Install availability of each provider (see ALL_PROVIDERS) on the machine
@@ -276,115 +333,35 @@ function ChatMessagesPane({
         />
       ) : (
         <>
-          {/* Loading indicator for older messages (hide when load-all is active) */}
-          {isLoadingMoreMessages && !isLoadingAllMessages && !allMessagesLoaded && (
-            <div className="py-3 text-center text-muted-foreground">
-              <div className="flex items-center justify-center space-x-2">
-                <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-muted-foreground/40" />
-                <p className="text-sm">{t('session.loading.olderMessages')}</p>
-              </div>
-            </div>
-          )}
+          {turns.map((turn) => {
+            const expanded = searchExpandAll ? true : (effectiveOverrides[turn.key] ?? turn.isActive);
+            const questionNode = turn.question ? renderList([turn.question], null) : null;
+            const processItems = groupConsecutiveTools(turn.process, Boolean(showThinking));
+            const resultItems = groupConsecutiveTools(turn.result, Boolean(showThinking));
+            const lastProcessMessage = turn.process.length > 0
+              ? turn.process[turn.process.length - 1]
+              : null;
 
-          {/* Indicator: click "Load more" to fetch an older page (no auto-load on scroll) */}
-          {hasMoreMessages && !isLoadingMoreMessages && !allMessagesLoaded && (
-            <div className="border-b border-border py-2 text-center text-sm text-muted-foreground">
-              {totalMessages > 0 && (
-                <>
-                  {t('session.messages.showingOf', { shown: sessionMessagesCount, total: totalMessages })}{' '}
-                  <button
-                    type="button"
-                    className="ml-1 text-primary underline hover:text-primary/80"
-                    onClick={onLoadMore}
-                  >
-                    {t('session.messages.loadMore')}
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-
-          <LoadAllMessagesOverlay
-            showLoadAllOverlay={showLoadAllOverlay}
-            isLoadingAllMessages={isLoadingAllMessages}
-            loadAllJustFinished={loadAllJustFinished}
-            totalMessages={totalMessages}
-            onLoadAllMessages={loadAllMessages}
-          />
-
-          {/* Legacy message count indicator (for non-paginated view) */}
-          {!hasMoreMessages && chatMessages.length > visibleMessageCount && (
-            <div className="border-b border-border py-2 text-center text-sm text-muted-foreground">
-              {t('session.messages.showingLast', { count: visibleMessageCount, total: chatMessages.length })} |
-              <button className="ml-1 text-primary underline hover:text-primary/80" onClick={loadEarlierMessages}>
-                {t('session.messages.loadEarlier')}
-              </button>
-              {' | '}
-              <button
-                className="text-primary underline hover:text-primary/80"
-                onClick={loadAllMessages}
+            return (
+              <TurnGroup
+                key={turn.key}
+                turn={turn}
+                expanded={expanded}
+                onToggle={() =>
+                  setExpandedOverrides((prev) => ({
+                    ...prev,
+                    [turn.key]: !(prev[turn.key] ?? turn.isActive),
+                  }))
+                }
+                question={questionNode}
+                result={resultItems.length > 0
+                  ? renderList(resultItems, expanded ? (lastProcessMessage ?? turn.question) : turn.question)
+                  : null}
               >
-                {t('session.messages.loadAll')}
-              </button>
-            </div>
-          )}
-
-          {(() => {
-            let prevMessage: ChatMessage | null = null;
-
-            return groupedVisibleMessages.map((item) => {
-              if (isToolGroupItem(item)) {
-                const groupPrevMessage = prevMessage;
-                prevMessage = item.messages[item.messages.length - 1] || prevMessage;
-
-                return (
-                  <ToolGroupContainer
-                    key={`tool-group-${getMessageKey(item.messages[0])}`}
-                    group={item}
-                    prevMessage={groupPrevMessage}
-                    createDiff={createDiff}
-                    getMessageKey={getMessageKey}
-                    onFileOpen={onFileOpen}
-                    onShowSettings={onShowSettings}
-                    onGrantToolPermission={onGrantToolPermission}
-                    showRawParameters={showRawParameters}
-                    showThinking={showThinking}
-                    displayIndex={displayIndexByMessage.get(item.messages[item.messages.length - 1])}
-                    selectedProject={selectedProject}
-                    provider={provider}
-                    getWorkflowState={getWorkflowState}
-                    onWorkflowEdit={onWorkflowEdit}
-                    onWorkflowRerun={onWorkflowRerun}
-                    onWorkflowResume={onWorkflowResume}
-                  />
-                );
-              }
-
-              const messagePrevMessage = prevMessage;
-              prevMessage = item;
-
-              return (
-                <MessageComponent
-                  key={getMessageKey(item)}
-                  message={item}
-                  prevMessage={messagePrevMessage}
-                  createDiff={createDiff}
-                  onFileOpen={onFileOpen}
-                  onShowSettings={onShowSettings}
-                  onGrantToolPermission={onGrantToolPermission}
-                  showRawParameters={showRawParameters}
-                  showThinking={showThinking}
-                  displayIndex={displayIndexByMessage.get(item)}
-                  selectedProject={selectedProject}
-                  provider={provider}
-                  getWorkflowState={getWorkflowState}
-                  onWorkflowEdit={onWorkflowEdit}
-                  onWorkflowRerun={onWorkflowRerun}
-                  onWorkflowResume={onWorkflowResume}
-                />
-              );
-            });
-          })()}
+                {renderList(processItems, turn.question)}
+              </TurnGroup>
+            );
+          })}
         </>
       )}
       </div>
