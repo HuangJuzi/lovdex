@@ -306,7 +306,9 @@ export function useChatSessionState({
   // frames. Cancels cleanly on session change via the pending flag.
   useEffect(() => {
     if (!pendingInitialScrollRef.current || !scrollContainerRef.current || isLoadingSessionMessages) return;
-    if (chatMessages.length === 0) { pendingInitialScrollRef.current = false; return; }
+    // 消息还没到时不要清掉 pending 标志：这个 effect 在主加载 effect 之前运行，
+    // 首次渲染时 chatMessages 还是空的，提前清掉会导致数据到达后不再滚动到底部。
+    if (chatMessages.length === 0) return;
     if (searchScrollActiveRef.current) { pendingInitialScrollRef.current = false; return; }
 
     const container = scrollContainerRef.current;
@@ -335,7 +337,7 @@ export function useChatSessionState({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [chatMessages.length, isLoadingSessionMessages, scrollToBottom]);
+  }, [chatMessages.length, isLoadingSessionMessages, scrollToBottom, selectedSession?.id]);
 
   // Main session loading effect — store-based
   useEffect(() => {
