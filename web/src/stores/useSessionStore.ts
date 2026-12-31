@@ -172,6 +172,14 @@ function createEmptySlot(): SessionSlot {
 const LOCAL_USER_DEDUPE_WINDOW_MS = 5 * 60 * 1000;
 const LOCAL_USER_DEDUPE_CLOCK_SKEW_MS = 10_000;
 
+// 消息对象不可变、数组整体替换，因此按数组引用缓存这些纯计算结果，避免
+// 每次 streaming tick 对整段历史重复去重 / 建 Set / Date.parse。
+const messageTimeCache = new WeakMap<NormalizedMessage, number | null>();
+const dedupeByIdCache = new WeakMap<NormalizedMessage[], NormalizedMessage[]>();
+const dedupeAdjacentCache = new WeakMap<NormalizedMessage[], NormalizedMessage[]>();
+const idSetCache = new WeakMap<NormalizedMessage[], Set<string>>();
+const sortedCache = new WeakMap<NormalizedMessage[], boolean>();
+
 function userTextFingerprint(m: NormalizedMessage): string | null {
   if (m.kind !== 'text' || m.role !== 'user') return null;
   const t = (m.content || '').trim();
@@ -179,8 +187,14 @@ function userTextFingerprint(m: NormalizedMessage): string | null {
 }
 
 function readMessageTime(m: NormalizedMessage): number | null {
+  const cached = messageTimeCache.get(m);
+  if (cached !== undefined) {
+    return cached;
+  }
   const time = Date.parse(m.timestamp);
-  return Number.isFinite(time) ? time : null;
+  const value = Number.isFinite(time) ? time : null;
+  messageTimeCache.set(m, value);
+  return value;
 }
 
 function hasServerEchoForLocalUser(
@@ -431,19 +445,97 @@ function dedupeById(rows: NormalizedMessage[]): NormalizedMessage[] {
   return out;
 }
 
+function cachedDedupeById(rows: NormalizedMessage[]): NormalizedMessage[] {
+  if (rows.length === 0) return rows;
+  const cached = dedupeByIdCache.get(rows);
+  if (cached) return cached;
+  const out = dedupeById(rows);
+  dedupeByIdCache.set(rows, out);
+  return out;
+}
+
+function cachedIdSet(rows: NormalizedMessage[]): Set<string> {
+  const cached = idSetCache.get(rows);
+  if (cached) return cached;
+  const set = new Set(rows.map((message) => message.id));
+  idSetCache.set(rows, set);
+  return set;
+}
+
+function cachedDedupeAdjacent(rows: NormalizedMessage[]): NormalizedMessage[] {
+  if (rows.length === 0) return rows;
+  const cached = dedupeAdjacentCache.get(rows);
+  if (cached) return cached;
+  const out = dedupeAdjacentAssistantEchoes(rows);
+  dedupeAdjacentCache.set(rows, out);
+  return out;
+}
+
+function isChronologicallySorted(rows: NormalizedMessage[]): boolean {
+  if (rows.length < 2) return true;
+  const cached = sortedCache.get(rows);
+  if (cached !== undefined) return cached;
+  let sorted = true;
+  let prev = readMessageTime(rows[0]) ?? 0;
+  for (let i = 1; i < rows.length; i++) {
+    const current = readMessageTime(rows[i]) ?? 0;
+    if (current < prev) {
+      sorted = false;
+      break;
+    }
+    prev = current;
+  }
+  sortedCache.set(rows, sorted);
+  return sorted;
+}
+
+/** 在已去重相邻回声的尾部追加 extra，只检查边界与 extra 内部相邻对。 */
+function appendDedupedTail(
+  prefix: NormalizedMessage[],
+  extras: NormalizedMessage[],
+): NormalizedMessage[] {
+  const out = prefix.slice();
+  for (const m of extras) {
+    const prev = out[out.length - 1];
+    if (prev) {
+      if (prev.kind === 'stream_delta' && m.kind === 'text' && m.role === 'assistant') {
+        const ps = (prev.content || '').trim();
+        const ms = (m.content || '').trim();
+        if (ps.length > 0 && ps === ms) {
+          out[out.length - 1] = m;
+          continue;
+        }
+      }
+      if (
+        prev.kind === 'text'
+        && m.kind === 'text'
+        && prev.role === 'assistant'
+        && m.role === 'assistant'
+      ) {
+        const ms = (m.content || '').trim();
+        if (ms.length > 0 && ms === (prev.content || '').trim()) {
+          continue;
+        }
+      }
+    }
+    out.push(m);
+  }
+  return out;
+}
+
 export function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
   if (realtime.length === 0) {
-    return dedupeAdjacentAssistantEchoes(dedupeById(server));
+    return cachedDedupeAdjacent(cachedDedupeById(server));
   }
   if (server.length === 0) {
-    return dedupeAdjacentAssistantEchoes(dedupeById(realtime));
+    return cachedDedupeAdjacent(cachedDedupeById(realtime));
   }
 
-  server = dedupeById(server);
-  realtime = dedupeById(realtime);
+  const dedupedServer = cachedDedupeById(server);
+  const dedupedRealtime = cachedDedupeById(realtime);
 
-  const serverIds = new Set(server.map((message) => message.id));
-  const extra = realtime.filter((message) => {
+  const serverIds = cachedIdSet(dedupedServer);
+  const extra = dedupedRealtime.filter((message) => {
     if (serverIds.has(message.id)) {
       return false;
     }
@@ -451,21 +543,33 @@ export function computeMerged(server: NormalizedMessage[], realtime: NormalizedM
     // server-backed copy from the same send window, drop the realtime echo to
     // avoid duplicate bubbles without hiding repeated prompts from history.
     if ((message.id || '').startsWith('local_')) {
-      if (hasServerEchoForLocalUser(message, server)) {
+      if (hasServerEchoForLocalUser(message, dedupedServer)) {
         return false;
       }
     }
     return true;
   });
 
+  const serverDeduped = cachedDedupeAdjacent(dedupedServer);
   if (extra.length === 0) {
-    return dedupeAdjacentAssistantEchoes(server);
+    return serverDeduped;
+  }
+
+  // 流式/实时消息绝大多数时候时间上晚于全部历史：此时无需 O(N log N) 排序，
+  // 直接追加并只处理边界相邻回声。
+  const lastServerTime = readMessageTime(dedupedServer[dedupedServer.length - 1]) ?? 0;
+  const extrasAreTail =
+    isChronologicallySorted(dedupedServer)
+    && isChronologicallySorted(extra)
+    && (readMessageTime(extra[0]) ?? 0) >= lastServerTime;
+  if (extrasAreTail) {
+    return appendDedupedTail(serverDeduped, extra);
   }
 
   // Interleave by timestamp so live rows stay with their turn instead of
   // piling up at the bottom after every refresh.
   return dedupeAdjacentAssistantEchoes(
-    [...server, ...extra].sort(compareMessagesChronologically),
+    [...dedupedServer, ...extra].sort(compareMessagesChronologically),
   );
 }
 

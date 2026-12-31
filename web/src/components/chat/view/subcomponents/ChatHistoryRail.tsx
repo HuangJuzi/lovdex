@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import type { ChatHistoryRailItem } from '../../utils/chatHistoryRail';
@@ -12,7 +12,7 @@ interface ChatHistoryRailProps {
   onPreview: (itemId: string | null) => void;
 }
 
-export default function ChatHistoryRail({
+export default memo(function ChatHistoryRail({
   items,
   activeItemId,
   previewItem,
@@ -123,4 +123,4 @@ export default function ChatHistoryRail({
       )}
     </nav>
   );
-}
+});

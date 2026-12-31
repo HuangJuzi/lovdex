@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import SessionProviderLogo from '../../../llm-logo-provider/SessionProviderLogo';
@@ -53,6 +53,42 @@ type InteractiveOption = {
 
 const COPY_HIDDEN_TOOL_NAMES = new Set(['Bash', 'Edit', 'Write', 'ApplyPatch']);
 
+/**
+ * 流式输出时节流 Markdown 重解析。store 每 ~120ms 刷新一次累计文本，长回答
+ * 下每次都对整段文本跑 remark/rehype 代价越来越高；这里最多每 200ms 提交
+ * 一次展示内容，结束流式后立即同步到最终文本。配合 Markdown 的 memo，中间
+ * tick 直接跳过解析。
+ */
+const STREAMING_RENDER_INTERVAL_MS = 200;
+
+function useStreamingContent(content: string, isStreaming: boolean): string {
+  const [displayed, setDisplayed] = useState(content);
+  const latestRef = useRef(content);
+  const lastUpdateRef = useRef(0);
+  latestRef.current = content;
+
+  useEffect(() => {
+    if (!isStreaming) {
+      if (displayed !== content) setDisplayed(content);
+      return;
+    }
+    if (displayed === content) return;
+    const elapsed = Date.now() - lastUpdateRef.current;
+    if (elapsed >= STREAMING_RENDER_INTERVAL_MS) {
+      lastUpdateRef.current = Date.now();
+      setDisplayed(content);
+      return;
+    }
+    const timer = setTimeout(() => {
+      lastUpdateRef.current = Date.now();
+      setDisplayed(latestRef.current);
+    }, STREAMING_RENDER_INTERVAL_MS - elapsed);
+    return () => clearTimeout(timer);
+  }, [content, isStreaming, displayed]);
+
+  return isStreaming ? displayed : content;
+}
+
 const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, displayIndex, selectedProject, provider, getWorkflowState, onWorkflowEdit, onWorkflowRerun, onWorkflowResume }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   const isGrouped = prevMessage && prevMessage.type === message.type &&
@@ -62,9 +98,13 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
       (prevMessage.type === 'error'));
   const messageRef = useRef<HTMLDivElement | null>(null);
   const userCopyContent = String(message.content || '');
+  const streamingContent = useStreamingContent(
+    String(message.content || ''),
+    Boolean(message.isStreaming),
+  );
   const formattedMessageContent = useMemo(
-    () => formatUsageLimitText(String(message.content || '')),
-    [message.content]
+    () => formatUsageLimitText(streamingContent),
+    [streamingContent]
   );
   const assistantCopyContent = message.isToolUse
     ? String(message.displayText || message.content || '')

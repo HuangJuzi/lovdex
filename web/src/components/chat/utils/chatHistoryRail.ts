@@ -179,23 +179,27 @@ export function buildChatHistoryRailItems(
   messages: readonly RailSourceMessage[],
 ): ChatHistoryRailItem[] {
   const seen = new Set<string>();
-  const items: ChatHistoryRailItem[] = [];
+  const candidates: Array<{ id: string; displayIndex: number }> = [];
   for (let index = 0; index < messages.length; index++) {
     const msg = messages[index];
     if (!isRealUserQuestionMessage(msg)) continue;
     const identity = getMessageIdentityKey(msg, index);
     if (seen.has(identity)) continue;
     seen.add(identity);
-    const content = String(msg.content || '');
-    const question = summarizeRailText(stripAttachmentLines(content)) || '（附件）';
-    items.push({
-      id: identity,
-      displayIndex: index,
-      question,
-      reply: buildReplySummary(messages, index),
-    });
+    candidates.push({ id: identity, displayIndex: index });
   }
-  return items.slice(-MAX_RAIL_ITEMS);
+  // 导航条只展示最近 MAX_RAIL_ITEMS 轮；全量历史下若对每一轮都做摘要
+  // 正则与字素切分，每次 streaming tick 都是 O(全文) 的开销。这里只为
+  // 将要展示的尾部轮次生成摘要。
+  return candidates.slice(-MAX_RAIL_ITEMS).map(({ id, displayIndex }) => {
+    const content = String(messages[displayIndex]?.content || '');
+    return {
+      id,
+      displayIndex,
+      question: summarizeRailText(stripAttachmentLines(content)) || '（附件）',
+      reply: buildReplySummary(messages, displayIndex),
+    };
+  });
 }
 
 export function computeRailCapacity(params: {

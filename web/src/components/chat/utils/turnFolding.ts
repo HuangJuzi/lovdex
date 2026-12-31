@@ -153,3 +153,56 @@ export function splitTurns(
 
   return turns;
 }
+
+function sameMessageRefs(a: readonly ChatMessage[], b: readonly ChatMessage[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameTurn(previous: TurnGroup, next: TurnGroup): boolean {
+  return (
+    previous.key === next.key &&
+    previous.question === next.question &&
+    previous.isActive === next.isActive &&
+    previous.stepCount === next.stepCount &&
+    previous.toolCallCount === next.toolCallCount &&
+    sameMessageRefs(previous.process, next.process) &&
+    sameMessageRefs(previous.result, next.result)
+  );
+}
+
+/**
+ * 复用上一帧内容未变的 turn 对象。
+ *
+ * chatMessages 每次 store tick 都会重建数组，若 turn 对象也全部重建，下游
+ * 按引用比较的 memo / 渲染缓存会整段历史失效。保持未变 turn 的引用稳定后，
+ * 流式更新与导航条状态变化只重算真正变化的末尾 turn。
+ */
+export function stabilizeTurns(
+  previous: readonly TurnGroup[] | null | undefined,
+  next: TurnGroup[],
+): TurnGroup[] {
+  if (!previous || previous.length === 0) return next;
+  const previousList = previous;
+  const byKey = new Map<string, TurnGroup>();
+  for (const turn of previousList) byKey.set(turn.key, turn);
+  let changed = previousList.length !== next.length;
+  const reused = next.map((turn, index) => {
+    const candidate =
+      previousList.length === next.length && previousList[index].key === turn.key
+        ? previousList[index]
+        : byKey.get(turn.key);
+    if (candidate && sameTurn(candidate, turn)) {
+      if (previousList[index] !== candidate) changed = true;
+      return candidate;
+    }
+    changed = true;
+    return turn;
+  });
+  if (!changed) return previousList as TurnGroup[];
+  return reused;
+}

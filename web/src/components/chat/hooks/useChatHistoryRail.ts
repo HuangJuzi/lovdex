@@ -73,6 +73,49 @@ export function useChatHistoryRail({
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const afterJumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightedElRef = useRef<HTMLElement | null>(null);
+  // 导航条只关心显示的 ≤20 个提问行。全量历史下每次滚动都 querySelectorAll
+  // 全部 .chat-message 行并逐行 getBoundingClientRect 是 O(全文) 的布局开销，
+  // 这里缓存这几行的 DOM 引用并做二分查找。
+  const displayedRowsRef = useRef<
+    Array<{ itemId: string; displayIndex: number; el: HTMLElement }>
+  >([]);
+
+  const resolveDisplayedRows = useCallback(
+    (
+      el: HTMLElement,
+      items: readonly ChatHistoryRailItem[],
+    ): Array<{ itemId: string; displayIndex: number; el: HTMLElement }> => {
+      const cached = displayedRowsRef.current;
+      let valid = cached.length === items.length;
+      if (valid) {
+        for (let i = 0; i < items.length; i++) {
+          const entry = cached[i];
+          if (
+            entry.itemId !== items[i].id ||
+            entry.displayIndex !== items[i].displayIndex ||
+            !entry.el.isConnected
+          ) {
+            valid = false;
+            break;
+          }
+        }
+      }
+      if (valid) return cached;
+
+      const rows: Array<{ itemId: string; displayIndex: number; el: HTMLElement }> = [];
+      for (const item of items) {
+        const row = el.querySelector<HTMLElement>(
+          `${ROW_SELECTOR}[data-display-index="${item.displayIndex}"]`,
+        );
+        if (row) {
+          rows.push({ itemId: item.id, displayIndex: item.displayIndex, el: row });
+        }
+      }
+      displayedRowsRef.current = rows;
+      return rows;
+    },
+    [],
+  );
 
   const updateActiveItem = useCallback(() => {
     const el = containerRef.current;
@@ -83,15 +126,17 @@ export function useChatHistoryRail({
     }
     const rect = el.getBoundingClientRect();
     const midline = rect.top + rect.height / 2;
+    const rows = resolveDisplayedRows(el, items);
     let readingIndex = -1;
-    const rows = el.querySelectorAll<HTMLElement>(ROW_SELECTOR);
-    for (const row of Array.from(rows)) {
-      const idx = Number(row.dataset.displayIndex);
-      if (!Number.isFinite(idx)) continue;
-      if (row.getBoundingClientRect().top <= midline) {
-        readingIndex = idx;
+    let lo = 0;
+    let hi = rows.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (rows[mid].el.getBoundingClientRect().top <= midline) {
+        readingIndex = rows[mid].displayIndex;
+        lo = mid + 1;
       } else {
-        break;
+        hi = mid - 1;
       }
     }
     setActiveIndex(
@@ -103,7 +148,7 @@ export function useChatHistoryRail({
         readingDisplayIndex: readingIndex,
       }),
     );
-  }, [containerRef]);
+  }, [containerRef, resolveDisplayedRows]);
 
   const scheduleActiveUpdate = useCallback(() => {
     if (scrollTimerRef.current) return;
@@ -114,7 +159,25 @@ export function useChatHistoryRail({
   }, [updateActiveItem]);
 
   const refreshItems = useCallback(() => {
-    setAllItems(buildChatHistoryRailItems(messagesRef.current));
+    const next = buildChatHistoryRailItems(messagesRef.current);
+    setAllItems(prev => {
+      if (prev.length === next.length) {
+        let same = true;
+        for (let i = 0; i < prev.length; i++) {
+          if (
+            prev[i].id !== next[i].id ||
+            prev[i].displayIndex !== next[i].displayIndex ||
+            prev[i].question !== next[i].question ||
+            prev[i].reply !== next[i].reply
+          ) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return prev;
+      }
+      return next;
+    });
   }, []);
 
   const scheduleItemsRefresh = useCallback(
@@ -195,6 +258,7 @@ export function useChatHistoryRail({
   }, [messages, scheduleItemsRefresh]);
 
   useEffect(() => {
+    displayedRowsRef.current = [];
     setPreviewItemId(null);
     if (highlightTimerRef.current) {
       clearTimeout(highlightTimerRef.current);

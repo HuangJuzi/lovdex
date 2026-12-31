@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
@@ -9,11 +9,10 @@ import { useChatProviderState } from '../hooks/useChatProviderState';
 import { useChatSessionState } from '../hooks/useChatSessionState';
 import { useChatRealtimeHandlers } from '../hooks/useChatRealtimeHandlers';
 import { useChatComposerState } from '../hooks/useChatComposerState';
-import { useChatHistoryRail } from '../hooks/useChatHistoryRail';
 import { useSessionStore } from '../../../stores/useSessionStore';
 
 import ChatMessagesPane from './subcomponents/ChatMessagesPane';
-import ChatHistoryRail from './subcomponents/ChatHistoryRail';
+import ChatHistoryRailHost from './subcomponents/ChatHistoryRailHost';
 import ChatComposer from './subcomponents/ChatComposer';
 import CommandResultModal from './subcomponents/CommandResultModal';
 import { ResumeSessionOverlay } from './subcomponents/ResumeSessionOverlay';
@@ -387,37 +386,48 @@ function ChatInterface({
   // Hooks must run unconditionally on every render — this memo was previously
   // declared AFTER the `!selectedProject` early return, which changed the hook
   // order when switching between the empty state and a real session.
+  // 只有在分支/回退浮层打开时才需要 turn 列表：全量历史下每次 streaming tick
+  // 都遍历全部消息生成它纯属浪费。
+  const overlaysNeedTurns = branchOverlayOpen || rewindOverlayOpen;
   const turns: TurnPick[] = useMemo(
-    () =>
-      chatMessages
-        .filter((m) => m.id && !m.isToolUse && !m.isCompactSummary)
-        .map((m) => ({
-          id: m.id as string,
-          summary: (m.content || m.displayText || '').slice(0, 80) || '(turn)',
-          timestamp:
-            typeof m.timestamp === 'string'
-              ? m.timestamp
-              : m.timestamp instanceof Date
-                ? m.timestamp.toISOString()
-                : String(m.timestamp),
-        })),
-    [chatMessages],
+    () => (overlaysNeedTurns
+      ? chatMessages
+          .filter((m) => m.id && !m.isToolUse && !m.isCompactSummary)
+          .map((m) => ({
+            id: m.id as string,
+            summary: (m.content || m.displayText || '').slice(0, 80) || '(turn)',
+            timestamp:
+              typeof m.timestamp === 'string'
+                ? m.timestamp
+                : m.timestamp instanceof Date
+                  ? m.timestamp.toISOString()
+                  : String(m.timestamp),
+          }))
+      : []),
+    [chatMessages, overlaysNeedTurns],
   );
 
-  const historyRail = useChatHistoryRail({
-    messages: chatMessages,
-    containerRef: scrollContainerRef,
-    sessionKey: `${selectedProject?.projectId ?? ''}:${currentSessionId ?? selectedSession?.id ?? ''}`,
-    isMobile,
-    onBeforeJump: () => {
-      setHistoryRailJumpActive(true);
-      setIsUserScrolledUp(true);
-    },
-    onAfterJump: () => {
-      setHistoryRailJumpActive(false);
-      setIsUserScrolledUp(true);
-    },
-  });
+  // 导航条的高频状态放在 ChatHistoryRailHost 内部；这里只保留低频的显隐
+  // 布尔（用于消息区右侧留白）与稳定的跳转前后回调。
+  const [historyRailVisible, setHistoryRailVisible] = useState(false);
+  const handleHistoryRailVisibility = useCallback((visible: boolean) => {
+    setHistoryRailVisible(visible);
+  }, []);
+  const handleHistoryRailBeforeJump = useCallback(() => {
+    setHistoryRailJumpActive(true);
+    setIsUserScrolledUp(true);
+  }, [setHistoryRailJumpActive, setIsUserScrolledUp]);
+  const handleHistoryRailAfterJump = useCallback(() => {
+    setHistoryRailJumpActive(false);
+    setIsUserScrolledUp(true);
+  }, [setHistoryRailJumpActive, setIsUserScrolledUp]);
+
+  // 稳定回调，避免导航条 active 状态变化导致的 ChatInterface 重渲染把新的
+  // 函数引用透传给 ChatMessagesPane 而击穿 memo。
+  const handleProviderChange = useCallback(
+    (nextProvider: Provider) => setProvider(nextProvider),
+    [setProvider],
+  );
 
   // The currently-selected model for the active provider, resolved to its
   // human label from the live catalog (falls back to the raw value before the
@@ -481,7 +491,7 @@ function ChatInterface({
             selectedSession={selectedSession}
             currentSessionId={currentSessionId}
             provider={provider}
-            setProvider={(nextProvider) => setProvider(nextProvider as Provider)}
+            setProvider={handleProviderChange}
             textareaRef={textareaRef}
             claudeModel={claudeModel}
             setClaudeModel={setClaudeModel}
@@ -510,21 +520,18 @@ function ChatInterface({
             onWorkflowEdit={handleWorkflowEdit}
             onWorkflowRerun={handleWorkflowRerun}
             onWorkflowResume={handleWorkflowResume}
-            historyRailVisible={historyRail.showRail}
+            historyRailVisible={historyRailVisible}
             searchExpandAll={searchExpandAll}
           />
-          {historyRail.showRail && (
-            <ChatHistoryRail
-              items={historyRail.items}
-              activeItemId={historyRail.activeItemId}
-              previewItem={historyRail.previewItem}
-              top={historyRail.railTopPx}
-              onSelect={item => {
-                void historyRail.selectItem(item);
-              }}
-              onPreview={historyRail.setPreview}
-            />
-          )}
+          <ChatHistoryRailHost
+            messages={chatMessages}
+            containerRef={scrollContainerRef}
+            sessionKey={`${selectedProject?.projectId ?? ''}:${currentSessionId ?? selectedSession?.id ?? ''}`}
+            isMobile={isMobile}
+            onBeforeJump={handleHistoryRailBeforeJump}
+            onAfterJump={handleHistoryRailAfterJump}
+            onVisibilityChange={handleHistoryRailVisibility}
+          />
         </div>
 
         <div className="relative flex-shrink-0">

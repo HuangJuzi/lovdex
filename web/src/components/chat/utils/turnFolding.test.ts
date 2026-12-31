@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { ChatMessage } from '../types/types';
 
-import { isAssistantResultText, splitTurns } from './turnFolding';
+import { isAssistantResultText, splitTurns, stabilizeTurns } from './turnFolding';
 
 const user = (over: Partial<ChatMessage> = {}): ChatMessage => ({
   id: `u-${Math.random().toString(36).slice(2)}`,
@@ -159,4 +159,44 @@ test('turn key 基于问题消息 intrinsic key 且稳定', () => {
   assert.equal(first[0].key, second[0].key);
   assert.notEqual(first[0].key, first[1].key);
   assert.ok(first[0].key.includes('q1'));
+});
+
+test('stabilizeTurns 复用未变 turn，只替换内容变化的末尾 turn', () => {
+  const history = [
+    user({ id: 'u1', content: '问题一' }),
+    assistant('a1', '回答一'),
+    user({ id: 'u2', content: '问题二' }),
+    assistant('a2', '回答二'),
+  ];
+  const first = splitTurns(history);
+  // 模拟流式 tick：末尾消息换成新对象，其余消息引用不变。
+  const streaming = [
+    ...history.slice(0, 3),
+    assistant('a2', '回答二（更新中）'),
+  ];
+  const second = splitTurns(streaming);
+
+  const stabilized = stabilizeTurns(first, second);
+  assert.equal(stabilized[0], first[0]);
+  assert.notEqual(stabilized[1], first[1]);
+  assert.deepEqual(stabilized[1].result.map(m => m.content), ['回答二（更新中）']);
+});
+
+test('stabilizeTurns 在 turn 数量变化时按 key 复用未变历史', () => {
+  const base = [
+    user({ id: 'u1', content: '问题一' }),
+    assistant('a1', '回答一'),
+  ];
+  const first = splitTurns(base);
+  const extended = [
+    ...base,
+    user({ id: 'u2', content: '问题二' }),
+    assistant('a2', '回答二'),
+  ];
+  const second = splitTurns(extended);
+
+  const stabilized = stabilizeTurns(first, second);
+  assert.equal(stabilized.length, 2);
+  assert.equal(stabilized[0], first[0]);
+  assert.equal(stabilized[1], second[1]);
 });

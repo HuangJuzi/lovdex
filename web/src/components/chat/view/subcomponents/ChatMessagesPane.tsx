@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import type { Dispatch, RefObject, SetStateAction } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 
 import type { ChatMessage } from '../../types/types';
 import type {
@@ -13,7 +13,8 @@ import { api } from '../../../../utils/api';
 import { getIntrinsicMessageKey } from '../../utils/messageKeys';
 import { groupConsecutiveTools, isToolGroupItem } from '../../utils/toolGrouping';
 import type { MessageListItem } from '../../utils/toolGrouping';
-import { splitTurns } from '../../utils/turnFolding';
+import { splitTurns, stabilizeTurns } from '../../utils/turnFolding';
+import type { TurnGroup as TurnGroupData } from '../../utils/turnFolding';
 import type { WorkflowState } from '../../tools/workflowState';
 
 import MessageComponent from './MessageComponent';
@@ -22,6 +23,13 @@ import ToolGroupContainer from './ToolGroupContainer';
 import TurnGroup from './TurnGroup';
 
 const ALL_PROVIDERS: LLMProvider[] = ['claude', 'codex', 'opencode', 'qoder', 'dsh'];
+
+// 长会话首屏只挂载最近若干个 turn；向上滚动到哨兵附近时自动补载更早的
+// turn 并保持滚动位置。全量历史下 500 轮 = 1000+ 个 Markdown 实例，挂载与
+// 首次解析是打开会话卡顿的主因。导航条只展示最近 20 个提问，30 轮窗口足以
+// 覆盖其全部跳转目标；搜索时（searchExpandAll）会一次展开全部历史。
+const INITIAL_VISIBLE_TURNS = 30;
+const LOAD_OLDER_TURNS = 30;
 
 interface ChatMessagesPaneProps {
   scrollContainerRef: RefObject<HTMLDivElement>;
@@ -113,10 +121,109 @@ function ChatMessagesPane({
   onWorkflowResume,
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
-  const turns = useMemo(
-    () => splitTurns(chatMessages, { isProcessing }),
-    [chatMessages, isProcessing],
+  // 按 turn 缓存渲染结果：历史 turn 的 turn 对象与渲染上下文不变时复用同一
+  // React 元素，React 可整棵子树跳过 reconcile，流式 tick / 展开状态变化只
+  // 重算当前 turn，不再每次 O(全量消息) 重建元素。
+  const turnNodeCacheRef = useRef<
+    Map<
+      string,
+      { turn: TurnGroupData; expanded: boolean; context: unknown[]; node: ReactNode }
+    >
+  >(new Map());
+  const previousTurnsRef = useRef<TurnGroupData[] | null>(null);
+  const turnSessionKeyRef = useRef('');
+  const turnSessionKey = `${selectedSession?.id ?? ''}:${currentSessionId ?? ''}`;
+  const turns = useMemo(() => {
+    if (turnSessionKeyRef.current !== turnSessionKey) {
+      // 换会话时清空，避免不同会话里相同的 fallback turn key 复用旧节点。
+      turnSessionKeyRef.current = turnSessionKey;
+      previousTurnsRef.current = null;
+      turnNodeCacheRef.current.clear();
+    }
+    const next = splitTurns(chatMessages, { isProcessing });
+    const stabilized = stabilizeTurns(previousTurnsRef.current, next);
+    previousTurnsRef.current = stabilized;
+    return stabilized;
+  }, [chatMessages, isProcessing, turnSessionKey]);
+
+  // 窗口起点：null 表示跟随尾部（最近 INITIAL_VISIBLE_TURNS 个 turn）；
+  // 用户向上补载后固化为具体下标，后续新 turn 追加不会把已看到的旧 turn 挤掉。
+  const [windowStart, setWindowStart] = useState<number | null>(null);
+  useEffect(() => {
+    setWindowStart(null);
+  }, [selectedSession?.id, currentSessionId]);
+  // 首帧按尾部窗口渲染后立即冻结起点：后续流式追加新 turn 时窗口只增不减，
+  // 不会把用户正在看的历史 turn 挤出已挂载范围。
+  useEffect(() => {
+    if (windowStart === null && turns.length > 0) {
+      setWindowStart(Math.max(0, turns.length - INITIAL_VISIBLE_TURNS));
+    }
+  }, [turns.length, windowStart]);
+  const autoStart = Math.max(0, turns.length - INITIAL_VISIBLE_TURNS);
+  const visibleStart = searchExpandAll
+    ? 0
+    : windowStart === null
+      ? autoStart
+      : Math.min(windowStart, autoStart);
+  const hiddenTurnCount = visibleStart;
+  const visibleTurns = useMemo(
+    () => (visibleStart > 0 ? turns.slice(visibleStart) : turns),
+    [turns, visibleStart],
   );
+
+  const topSentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadingOlderRef = useRef(false);
+  const pendingPrependAnchorRef = useRef<{ height: number; top: number } | null>(null);
+
+  const loadOlderTurns = useCallback(() => {
+    if (loadingOlderRef.current) return;
+    if (visibleStart <= 0) return;
+    const container = scrollContainerRef.current;
+    if (container) {
+      pendingPrependAnchorRef.current = {
+        height: container.scrollHeight,
+        top: container.scrollTop,
+      };
+    }
+    loadingOlderRef.current = true;
+    setWindowStart(Math.max(0, visibleStart - LOAD_OLDER_TURNS));
+  }, [scrollContainerRef, visibleStart]);
+
+  useLayoutEffect(() => {
+    loadingOlderRef.current = false;
+    const anchor = pendingPrependAnchorRef.current;
+    const container = scrollContainerRef.current;
+    if (!anchor || !container) return;
+    pendingPrependAnchorRef.current = null;
+    const applyAnchor = () => {
+      const delta = container.scrollHeight - anchor.height;
+      if (delta > 0) container.scrollTop = anchor.top + delta;
+    };
+    applyAnchor();
+    // content-visibility:auto 的估算高度可能在下一帧才稳定，补一次校正。
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (container.isConnected && pendingPrependAnchorRef.current === null) applyAnchor();
+      });
+    }
+  }, [scrollContainerRef, visibleTurns]);
+
+  useEffect(() => {
+    if (hiddenTurnCount <= 0 || searchExpandAll) return;
+    const sentinel = topSentinelRef.current;
+    const container = scrollContainerRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          loadOlderTurns();
+        }
+      },
+      { root: container ?? null, rootMargin: '400px 0px 0px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hiddenTurnCount, searchExpandAll, loadOlderTurns, scrollContainerRef]);
 
   // 用户手动展开/折叠的覆盖状态；未覆盖时默认展开进行中的 turn。
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
@@ -133,12 +240,6 @@ function ChatMessagesPane({
     return filtered;
   }, [expandedOverrides, turns]);
 
-  const displayIndexByMessage = useMemo(() => {
-    const map = new WeakMap<ChatMessage, number>();
-    chatMessages.forEach((message, index) => map.set(message, index));
-    return map;
-  }, [chatMessages]);
-
   // Stable, deterministic keys for the messages rendered this pass.
   //
   // `normalizedToChatMessages` rebuilds fresh ChatMessage objects on every store
@@ -149,17 +250,61 @@ function ChatMessagesPane({
   // from this render's ordered messages (intrinsic key, disambiguated by
   // occurrence index on collision) yields the same key for the same message
   // order, so React preserves existing DOM nodes and component state on prepend.
-  const messageKeyMap = useMemo(() => {
-    const keys = new WeakMap<ChatMessage, string>();
+  //
+  // 增量维护：chatMessages 绝大多数 tick 只是尾部流式行替换或追加，完整重建
+  // 两个 Map 是 O(全量历史)；这里复用相同前缀，只回滚/写入变化的尾部。
+  const messageMapCacheRef = useRef<{
+    messages: ChatMessage[];
+    indexMap: WeakMap<ChatMessage, number>;
+    keyMap: WeakMap<ChatMessage, string>;
+    occurrences: Map<string, number>;
+  } | null>(null);
+  const { displayIndexByMessage, messageKeyMap } = useMemo(() => {
+    const prev = messageMapCacheRef.current;
+    if (prev) {
+      const prevLen = prev.messages.length;
+      const nextLen = chatMessages.length;
+      const minLen = Math.min(prevLen, nextLen);
+      let prefix = 0;
+      while (prefix < minLen && prev.messages[prefix] === chatMessages[prefix]) prefix++;
+      if (prefix > 0 || nextLen === 0) {
+        for (let i = prefix; i < prevLen; i++) {
+          const old = prev.messages[i];
+          prev.indexMap.delete(old);
+          prev.keyMap.delete(old);
+          const oldIntrinsic = getIntrinsicMessageKey(old) ?? 'message-generated';
+          const remaining = (prev.occurrences.get(oldIntrinsic) ?? 1) - 1;
+          if (remaining > 0) prev.occurrences.set(oldIntrinsic, remaining);
+          else prev.occurrences.delete(oldIntrinsic);
+        }
+        for (let i = prefix; i < nextLen; i++) {
+          const message = chatMessages[i];
+          prev.indexMap.set(message, i);
+          const intrinsicKey = getIntrinsicMessageKey(message) ?? 'message-generated';
+          const seen = prev.occurrences.get(intrinsicKey) ?? 0;
+          prev.occurrences.set(intrinsicKey, seen + 1);
+          prev.keyMap.set(message, seen === 0 ? intrinsicKey : `${intrinsicKey}__${seen}`);
+        }
+        prev.messages = chatMessages;
+        return {
+          displayIndexByMessage: prev.indexMap,
+          messageKeyMap: prev.keyMap,
+        };
+      }
+    }
+
+    const indexMap = new WeakMap<ChatMessage, number>();
+    const keyMap = new WeakMap<ChatMessage, string>();
     const occurrences = new Map<string, number>();
-    const assign = (message: ChatMessage) => {
+    chatMessages.forEach((message, index) => {
+      indexMap.set(message, index);
       const intrinsicKey = getIntrinsicMessageKey(message) ?? 'message-generated';
       const seen = occurrences.get(intrinsicKey) ?? 0;
       occurrences.set(intrinsicKey, seen + 1);
-      keys.set(message, seen === 0 ? intrinsicKey : `${intrinsicKey}__${seen}`);
-    };
-    for (const message of chatMessages) assign(message);
-    return keys;
+      keyMap.set(message, seen === 0 ? intrinsicKey : `${intrinsicKey}__${seen}`);
+    });
+    messageMapCacheRef.current = { messages: chatMessages, indexMap, keyMap, occurrences };
+    return { displayIndexByMessage: indexMap, messageKeyMap: keyMap };
   }, [chatMessages]);
 
   const getMessageKey = useCallback(
@@ -333,35 +478,88 @@ function ChatMessagesPane({
         />
       ) : (
         <>
-          {turns.map((turn) => {
-            const expanded = searchExpandAll ? true : (effectiveOverrides[turn.key] ?? turn.isActive);
-            const questionNode = turn.question ? renderList([turn.question], null) : null;
-            const processItems = groupConsecutiveTools(turn.process, Boolean(showThinking));
-            const resultItems = groupConsecutiveTools(turn.result, Boolean(showThinking));
-            const lastProcessMessage = turn.process.length > 0
-              ? turn.process[turn.process.length - 1]
-              : null;
+          {(() => {
+            const renderContext: unknown[] = [
+              showThinking,
+              showRawParameters,
+              provider,
+              selectedProject,
+              createDiff,
+              onFileOpen,
+              onShowSettings,
+              onGrantToolPermission,
+              getWorkflowState,
+              onWorkflowEdit,
+              onWorkflowRerun,
+              onWorkflowResume,
+            ];
+            const cache = turnNodeCacheRef.current;
+            const liveKeys = new Set(visibleTurns.map(turn => turn.key));
+            for (const key of cache.keys()) {
+              if (!liveKeys.has(key)) cache.delete(key);
+            }
 
             return (
-              <TurnGroup
-                key={turn.key}
-                turn={turn}
-                expanded={expanded}
-                onToggle={() =>
-                  setExpandedOverrides((prev) => ({
-                    ...prev,
-                    [turn.key]: !(prev[turn.key] ?? turn.isActive),
-                  }))
-                }
-                question={questionNode}
-                result={resultItems.length > 0
-                  ? renderList(resultItems, expanded ? (lastProcessMessage ?? turn.question) : turn.question)
-                  : null}
-              >
-                {renderList(processItems, turn.question)}
-              </TurnGroup>
+              <>
+                {hiddenTurnCount > 0 && (
+                  <div
+                    ref={topSentinelRef}
+                    data-turn-window-sentinel
+                    className="h-px w-full"
+                    aria-hidden
+                  />
+                )}
+                {visibleTurns.map((turn) => {
+                  const expanded = searchExpandAll ? true : (effectiveOverrides[turn.key] ?? turn.isActive);
+                  const cached = cache.get(turn.key);
+                  if (
+                    cached &&
+                    cached.turn === turn &&
+                    cached.expanded === expanded &&
+                    cached.context.length === renderContext.length &&
+                    cached.context.every((value, index) => value === renderContext[index])
+                  ) {
+                    return cached.node;
+                  }
+
+                  const questionNode = turn.question ? renderList([turn.question], null) : null;
+                  const resultItems = groupConsecutiveTools(turn.result, Boolean(showThinking));
+                  let lastProcessMessage: ChatMessage | null = null;
+                  let processNode: ReactNode = null;
+                  if (expanded) {
+                    const processItems = groupConsecutiveTools(turn.process, Boolean(showThinking));
+                    lastProcessMessage = turn.process.length > 0
+                      ? turn.process[turn.process.length - 1]
+                      : null;
+                    processNode = renderList(processItems, turn.question);
+                  }
+                  const resultNode = resultItems.length > 0
+                    ? renderList(resultItems, expanded ? (lastProcessMessage ?? turn.question) : turn.question)
+                    : null;
+
+                  const node = (
+                    <TurnGroup
+                      key={turn.key}
+                      turn={turn}
+                      expanded={expanded}
+                      onToggle={() =>
+                        setExpandedOverrides((prev) => ({
+                          ...prev,
+                          [turn.key]: !(prev[turn.key] ?? turn.isActive),
+                        }))
+                      }
+                      question={questionNode}
+                      result={resultNode}
+                    >
+                      {processNode}
+                    </TurnGroup>
+                  );
+                  cache.set(turn.key, { turn, expanded, context: renderContext, node });
+                  return node;
+                })}
+              </>
             );
-          })}
+          })()}
         </>
       )}
       </div>

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -272,7 +272,7 @@ const markdownComponents = {
   ),
 };
 
-export function Markdown({ children, className, onFileOpen }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ children, className, onFileOpen }: MarkdownProps) {
   const content = autoLinkBareFilePaths(normalizeInlineCodeFences(String(children ?? '')));
   const remarkPlugins = useMemo(() => [remarkGfm, remarkMath], []);
   const rehypePlugins = useMemo(() => [rehypeKatex], []);
@@ -334,4 +334,4 @@ export function Markdown({ children, className, onFileOpen }: MarkdownProps) {
       </ReactMarkdown>
     </div>
   );
-}
+});

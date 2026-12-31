@@ -279,6 +279,9 @@ export function useChatSessionState({
   const handleScroll = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
+    // 只记 top：height 由滚动锚点 effect 维护，避免每个 scroll/wheel 事件都
+    // 读 scrollHeight 触发同步布局（全量历史下这是滚动卡顿的放大器）。
+    scrollPositionRef.current = { ...scrollPositionRef.current, top: container.scrollTop };
     // 导航条跳转期间不要用滚动事件把 isUserScrolledUp 翻回 false（否则自动跟底
     // 会把跳转顶掉）。
     if (historyRailJumpRef.current) return;
@@ -582,26 +585,22 @@ export function useChatSessionState({
 
   useEffect(() => {
     const container = scrollContainerRef.current;
-    if (!container) return;
-    scrollPositionRef.current = { height: container.scrollHeight, top: container.scrollTop };
-  });
-
-  useEffect(() => {
-    if (!scrollContainerRef.current || chatMessages.length === 0) return;
+    if (!container || chatMessages.length === 0) return;
     if (searchScrollActiveRef.current) return;
     if (historyRailJumpRef.current) return;
 
     if (!isUserScrolledUp) {
       setTimeout(() => scrollToBottom(), 50);
+      scrollPositionRef.current = { height: container.scrollHeight, top: container.scrollTop };
       return;
     }
 
-    const container = scrollContainerRef.current;
     const prevHeight = scrollPositionRef.current.height;
     const prevTop = scrollPositionRef.current.top;
     const newHeight = container.scrollHeight;
     const heightDiff = newHeight - prevHeight;
     if (heightDiff > 0 && prevTop > 0) container.scrollTop = prevTop + heightDiff;
+    scrollPositionRef.current = { height: newHeight, top: container.scrollTop };
   }, [chatMessages.length, isUserScrolledUp, scrollToBottom]);
 
   useEffect(() => {
